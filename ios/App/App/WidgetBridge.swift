@@ -2,6 +2,7 @@ import Foundation
 import Capacitor
 import WidgetKit
 import ActivityKit
+import UIKit
 
 @objc(WidgetBridgePlugin)
 public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
@@ -18,7 +19,19 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "endLiveActivities", returnType: CAPPluginReturnPromise)
     ]
     private var activityTokenTask: Task<Void, Never>?
+    private var activityObservationTask: Task<Void, Never>?
     override public func load() {
+        if #available(iOS 16.2, *) {
+            activityObservationTask = Task {
+                for await activity in Activity<FoodDrinkActivityAttributes>.activityUpdates {
+                    guard !Task.isCancelled else { return }
+                    guard activity.activityState == .active || activity.activityState == .stale else { continue }
+                    for previous in Activity<FoodDrinkActivityAttributes>.activities where previous.id != activity.id && previous.attributes.reminderId == activity.attributes.reminderId {
+                        await previous.end(nil, dismissalPolicy: .immediate)
+                    }
+                }
+            }
+        }
         if #available(iOS 17.2, *) {
             activityTokenTask = Task { [weak self] in
                 for await token in Activity<FoodDrinkActivityAttributes>.pushToStartTokenUpdates {
@@ -28,7 +41,7 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
             }
         }
     }
-    deinit { activityTokenTask?.cancel() }
+    deinit { activityTokenTask?.cancel(); activityObservationTask?.cancel() }
     @objc func liveActivityStatus(_ call: CAPPluginCall) {
         if #available(iOS 17.2, *) {
             let token = Activity<FoodDrinkActivityAttributes>.pushToStartToken?.map { String(format: "%02x", $0) }.joined() ?? ""
@@ -59,8 +72,11 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
                     return ["food", "drink"].contains(kind) && dueAt > now && dueAt - now <= 1800
                 }
                 let ids = Set(valid.compactMap { $0["id"] as? String })
-                for activity in Activity<FoodDrinkActivityAttributes>.activities where activity.attributes.childId == childId && !ids.contains(activity.attributes.reminderId) {
-                    await activity.end(nil, dismissalPolicy: .immediate)
+                var retained = Set<String>()
+                for activity in Activity<FoodDrinkActivityAttributes>.activities where activity.attributes.childId == childId {
+                    if !ids.contains(activity.attributes.reminderId) || !retained.insert(activity.attributes.reminderId).inserted {
+                        await activity.end(nil, dismissalPolicy: .immediate)
+                    }
                 }
                 // Foreground sync also repairs an unavailable or delayed push.
                 if ActivityAuthorizationInfo().areActivitiesEnabled && UIApplication.shared.applicationState == .active {
