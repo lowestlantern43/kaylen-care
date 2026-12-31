@@ -585,6 +585,7 @@ export async function runDueReminderScan(now = new Date()) {
   const results = {
     medication: 0,
     appointments: 0,
+    foodDrink: 0,
     hydration: 0,
     noLogsToday: 0,
     trialEmails: 0,
@@ -694,6 +695,42 @@ export async function runDueReminderScan(now = new Date()) {
       });
       if (result.skippedDuplicate) results.duplicates += 1;
       else results.appointments += result.sent || 0;
+    }
+  }
+
+  // Rank all entries, including those without a reminder, before selecting the
+  // latest one. Logging again therefore also cancels an older pending reminder.
+  const { rows: routineRows } = await query(`
+    SELECT latest.*, c.first_name FROM (
+      SELECT DISTINCT ON (cl.child_id, COALESCE(cl.data->>'type', 'food'))
+        cl.id, cl.family_id, cl.child_id, cl.created_by_user_id, cl.data, cl.deleted_at
+      FROM care_logs cl
+      WHERE cl.category = 'food'
+        AND NOT COALESCE((cl.data->>'feeding') = 'true', false)
+      ORDER BY cl.child_id, COALESCE(cl.data->>'type', 'food'),
+        cl.log_date DESC, cl.log_time DESC NULLS LAST, cl.created_at DESC, cl.id DESC
+    ) latest JOIN children c ON c.id = latest.child_id
+    WHERE c.deleted_at IS NULL AND latest.deleted_at IS NULL
+      AND latest.data->'routine_reminder' IS NOT NULL
+  `);
+  for (const row of routineRows) {
+    const reminder = row.data?.routine_reminder;
+    const due = typeof reminder?.dueAt === 'string' ? Date.parse(reminder.dueAt) : NaN;
+    const notifyAt = due - 30 * 60000;
+    // Retry briefly if delivery failed, but never send an already-due reminder.
+    if (!Number.isFinite(due) || now.getTime() < notifyAt || now.getTime() >= due) continue;
+    const users = await familyReminderUsers(row.family_id, 'foodDrink');
+    for (const user of users.filter(user => user.id === row.created_by_user_id)) {
+      const kind = row.data.type === 'drink' ? 'drink' : 'food';
+      const time = new Intl.DateTimeFormat('en-GB', { timeZone: userReminderTimeZone(user), hour: '2-digit', minute: '2-digit' }).format(new Date(due));
+      const result = await sendReminderOnce({
+        user, familyId: row.family_id, childId: row.child_id, type: 'foodDrink',
+        reminderKey: `foodDrink:${row.id}:${reminder.dueAt}`,
+        title: kind === 'drink' ? 'Drink reminder' : 'Food reminder',
+        body: `${row.first_name || 'Your child'}: the next ${kind} time you set is ${time}.`,
+      });
+      if (result.skippedDuplicate) results.duplicates += 1;
+      else results.foodDrink += result.sent || 0;
     }
   }
 

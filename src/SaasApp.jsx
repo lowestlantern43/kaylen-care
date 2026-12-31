@@ -167,6 +167,7 @@ const DEFAULT_MODULE_VISIBILITY = MODULE_VISIBILITY_OPTIONS.reduce(
   {},
 );
 const DEFAULT_NOTIFICATION_SETTINGS = {
+  foodDrinkDefaults: { food: 180, drink: 120 },
   pushEnabled: false,
   emailEnabled: false,
   types: {
@@ -9475,6 +9476,15 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
                     </div>
                   </div>
 
+                  {IS_NATIVE_APP && <div className="mt-4 rounded-2xl border border-slate-200 bg-slate-50 p-4">
+                    <h4 className="font-bold text-slate-900">Food and drink reminder defaults</h4>
+                    <p className="mt-1 text-sm text-slate-600">Choose your usual time between entries. Reminders stay off until you select one when logging food or a drink. Each reminder arrives 30 minutes before the next time.</p>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      {[["food", "Next food after"], ["drink", "Next drink after"]].map(([kind, label]) => <label key={kind} className="text-sm font-bold">{label}<select className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-3" value={notificationSettings.foodDrinkDefaults?.[kind] || (kind === "food" ? 180 : 120)} onChange={event => saveNotificationSettings({...notificationSettings, foodDrinkDefaults: {...notificationSettings.foodDrinkDefaults, [kind]: Number(event.target.value)}})}>
+                        {[45,60,90,120,150,180,240,300,360,480,720].map(minutes => <option key={minutes} value={minutes}>{minutes < 60 ? `${minutes} minutes` : `${minutes / 60} hours`}</option>)}
+                      </select></label>)}
+                    </div>
+                  </div>}
                   <div className="mt-4 grid gap-3 lg:grid-cols-2">
                     <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
                       <h4 className="font-bold text-slate-900">Reminder types</h4>
@@ -13315,6 +13325,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
         resetKey={`${selectedFamily.familyId || ""}:${selectedChild.id || ""}`}
       >
         <KaylenCareMonitorDashboard
+          notificationSettings={notificationSettings}
           familyId={selectedFamily.familyId}
           childId={selectedChild.id}
           childName={selectedChild.firstName || selectedChild.first_name}

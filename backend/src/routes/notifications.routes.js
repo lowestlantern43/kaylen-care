@@ -47,6 +47,10 @@ function normaliseSettings(value = {}) {
       hydration: Boolean(types.hydration),
       noLogsToday: Boolean(types.noLogsToday),
     },
+    foodDrinkDefaults: Object.fromEntries([["food", 180], ["drink", 120]].map(([kind, fallback]) => {
+      const minutes = Number(value.foodDrinkDefaults?.[kind]);
+      return [kind, [45,60,90,120,150,180,240,300,360,480,720].includes(minutes) ? minutes : fallback];
+    })),
     childSettings,
     timeZone:
       typeof value.timeZone === "string" && value.timeZone.trim()

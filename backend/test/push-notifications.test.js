@@ -158,3 +158,27 @@ test("no-log nudge is opt-in, respects quiet hours and stops after a care log", 
     } finally { queryHandler = null; }
   }
 });
+
+test("food and drink reminders respect timing, ownership, consent preferences and deduplication", async () => {
+  const now = new Date("2026-12-31T12:00:00Z");
+  for (const scenario of ["food", "drink", "early", "expired", "invalid", "cancelled", "other-user", "off", "duplicate"]) {
+    appleSends = 0;
+    const dueAt = scenario === "early" ? "2026-12-31T13:00:00Z" : scenario === "expired" ? now.toISOString() : scenario === "invalid" ? "invalid" : "2026-12-31T12:30:00Z";
+    queryHandler = sql => {
+      if (sql.includes("SELECT latest.*")) {
+        assert.match(sql, /DISTINCT ON \(cl.child_id/);
+        assert.match(sql, /latest.deleted_at IS NULL/);
+        return [{ id: "routine", family_id: "family", child_id: "child", created_by_user_id: scenario === "other-user" ? "another" : "user", first_name: "Test", data: { type: scenario === "drink" ? "drink" : "food", routine_reminder: scenario === "cancelled" ? null : {dueAt, leadMinutes: 30} } }];
+      }
+      if (sql.includes("FROM family_members")) return [{ id: "user", settings: { pushEnabled: scenario !== "off", timeZone: "Europe/London" } }];
+      if (sql.includes("FROM notification_events")) return scenario === "duplicate" ? [{id:"sent"}] : [];
+      if (sql.includes("SELECT id, endpoint, subscription")) return [{id:"phone", subscription:{platform:"ios"}}];
+      return [];
+    };
+    try {
+      const result = await runDueReminderScan(now);
+      assert.equal(result.foodDrink, ["food", "drink"].includes(scenario) ? 1 : 0, scenario);
+      assert.equal(appleSends, ["food", "drink"].includes(scenario) ? 1 : 0, scenario);
+    } finally { queryHandler = null; }
+  }
+});

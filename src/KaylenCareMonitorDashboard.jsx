@@ -1,4 +1,5 @@
 import {foodDrinkSuggestions} from "./foodDrinkSuggestions";
+import FoodDrinkTimers from './components/FoodDrinkTimers';
 import { medicationVisibleNow } from "./medicationVisibility";
 import {calendarOnlyAttendance} from './attendanceCalendar';
 import DashboardLayout from './components/DashboardLayout';
@@ -924,6 +925,7 @@ const getDefaultDoseForMedicine = (medicine) => {
 };
 
 export default function KaylenCareMonitorDashboard({
+  notificationSettings = {},
   familyId,
   childId,
   childName = "Person",
@@ -6552,6 +6554,14 @@ export default function KaylenCareMonitorDashboard({
         return false;
       }
 
+      if (IS_NATIVE_APP && foodForm.reminderEnabled) {
+        const interval = Number(foodForm.reminderMinutes || notificationSettings.foodDrinkDefaults?.[isDrink ? 'drink' : 'food'] || (isDrink ? 120 : 180));
+        const reminderAt = new Date(`${logDate}T${foodForm.time}`).getTime() + (interval - 30) * 60000;
+        if (!Number.isFinite(reminderAt) || reminderAt <= Date.now()) {
+          alert("Choose a time that puts the 30-minute reminder in the future, or turn this reminder off.");
+          return false;
+        }
+      }
       try {
         const saved = await createCareLogWithOfflineQueue({
           childId,
@@ -6567,6 +6577,10 @@ export default function KaylenCareMonitorDashboard({
             description: foodForm.description || "",
             location: selectedLocation,
             intake_status: foodForm.intakeStatus || "normal",
+            ...(IS_NATIVE_APP ? { routine_reminder: foodForm.reminderEnabled ? {
+              dueAt: new Date(new Date(`${logDate}T${foodForm.time}`).getTime() + Number(foodForm.reminderMinutes || notificationSettings.foodDrinkDefaults?.[isDrink ? 'drink' : 'food'] || (isDrink ? 120 : 180)) * 60000).toISOString(),
+              leadMinutes: 30,
+            } : null } : {}),
           },
           notes: [foodForm.description, foodForm.notes].filter(Boolean).join("\n"),
         });
@@ -8666,6 +8680,14 @@ export default function KaylenCareMonitorDashboard({
           />
         </div>
 
+        {IS_NATIVE_APP && useSaasApi && <div className={`${cardClassName} md:col-span-2`}>
+          <label className="flex items-center gap-3 text-sm font-semibold"><input type="checkbox" checked={Boolean(foodForm.reminderEnabled)} onChange={event => setFoodForm({...foodForm, reminderEnabled: event.target.checked})}/>Remind me before the next {isDrink ? 'drink' : 'food'}</label>
+          {foodForm.reminderEnabled && <label className="mt-3 block text-sm">Next {isDrink ? 'drink' : 'food'} after this entry<select className={inputClassName} value={foodForm.reminderMinutes || notificationSettings.foodDrinkDefaults?.[isDrink ? 'drink' : 'food'] || (isDrink ? 120 : 180)} onChange={event => setFoodForm({...foodForm, reminderMinutes: Number(event.target.value)})}>
+            {[45,60,90,120,150,180,240,300,360,480,720].map(minutes => <option key={minutes} value={minutes}>{minutes < 60 ? `${minutes} minutes` : `${minutes / 60} hours`}</option>)}
+          </select></label>}
+          <p className="mt-2 text-sm text-slate-600">Optional notification 30 minutes beforehand, based on this entry's date and time. A new entry of the same type replaces the previous reminder for this child. Change defaults in notification settings. Reminders need an internet connection.</p>
+          {foodForm.reminderEnabled && !notificationSettings.pushEnabled && <button type="button" className="mt-2 font-semibold text-indigo-700 underline" onClick={onOpenNotifications}>Enable notifications in settings to receive reminders</button>}
+        </div>}
         <div className="md:col-span-2">
           <button
             type="button"
@@ -16131,6 +16153,7 @@ export default function KaylenCareMonitorDashboard({
       {deletedEntryUndo ? <div role="status" className="fixed bottom-24 left-3 right-3 z-[101] flex items-center justify-between gap-2 rounded-xl bg-slate-900 p-4 text-white shadow-lg">Entry deleted.<button type="button" disabled={correctionBusy} className="font-bold underline" onClick={async()=>{setCorrectionBusy(true);try{await api.correctCareLog(deletedEntryUndo.familyId,deletedEntryUndo.id,{action:"restore",expectedUpdatedAt:deletedEntryUndo.updatedAt});setDeletedEntryUndo(null);await refreshCorrectedEntries();}catch(e){showToast?.({message:e.message,type:"error"});}finally{setCorrectionBusy(false);}}}>Undo</button><button type="button" onClick={()=>setDeletedEntryUndo(null)}>Dismiss</button></div> : null}
 
       <div className="mx-auto max-w-6xl px-4 py-4 md:px-6 md:py-8">
+        {IS_NATIVE_APP && useSaasApi && <FoodDrinkTimers entries={sharedLog} childId={childId} onEdit={canCorrectEntries ? setEntryToEdit : undefined}/>}
         {accountAccess && !accountAccess.canAddLogs ? (
           <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900">
             This family account is view-only. Existing diary entries, reports and
