@@ -1,3 +1,4 @@
+import {ensureFamilyExperienceSchema} from "./services/familyExperienceSchema.js";
 import { createApp } from "./app.js";
 import { config, requireConfig } from "./config.js";
 import { runDueReminderScan } from "./services/pushNotifications.js";
@@ -7,6 +8,7 @@ import { ensureActivation, runActivationReminders } from './services/activation.
 requireConfig();
 
 const app = createApp();
+ensureFamilyExperienceSchema().catch(()=>console.error("Routine and feedback schema setup failed; existing care logging remains available."));
 ensureActivation().catch(() => console.error('Guided activation unavailable; care logging is unaffected.'));
 
 const scanAdminDigest = () => runAdminDigest().catch(() => console.error('Admin digest scan failed; inspect owner insights status.'));
@@ -37,6 +39,7 @@ if (config.notificationSchedulerEnabled) {
       if (
         result.medication ||
         result.appointments ||
+        result.foodDrink ||
         result.hydration ||
         result.noLogsToday ||
         result.trialEmails

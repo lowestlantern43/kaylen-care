@@ -28,6 +28,8 @@ const queries = [];
 let subscriptions = [];
 let appleError;
 let appleSends = 0;
+let liveActivityError;
+const appleDeliveries=[];
 let webSends = 0;
 let queryHandler;
 let consentAccepted = true;
@@ -44,7 +46,7 @@ mock.module("../src/services/email.js", { namedExports: { sendAppEmail: async ()
 mock.module("web-push", { defaultExport: { sendNotification: async () => { webSends++; } } });
 mock.module("../src/services/applePush.js", { namedExports: {
   applePushReady: () => true,
-  sendApplePush: async () => { appleSends++; if (appleError) throw appleError; },
+  sendApplePush: async (subscription,payload,settings,options) => { appleSends++;appleDeliveries.push({subscription,payload,options});if(options?.liveActivity && liveActivityError)throw liveActivityError; if (appleError) throw appleError; },
 } });
 const { savePushSubscription, sendPushToUser, runDueReminderScan } = await import("../src/services/pushNotifications.js");
 
@@ -157,4 +159,43 @@ test("no-log nudge is opt-in, respects quiet hours and stops after a care log", 
       assert.equal(result.noLogsToday, scenario === "enabled" ? 1 : 0, scenario);
     } finally { queryHandler = null; }
   }
+});
+
+test("food and drink reminders respect timing, ownership, consent preferences and deduplication", async () => {
+  const now = new Date("2026-12-31T12:00:00Z");
+  for (const scenario of ["food", "drink", "early", "expired", "invalid", "cancelled", "other-user", "off", "duplicate"]) {
+    appleSends = 0;
+    const dueAt = scenario === "early" ? "2026-12-31T13:00:00Z" : scenario === "expired" ? now.toISOString() : scenario === "invalid" ? "invalid" : "2026-12-31T12:30:00Z";
+    queryHandler = sql => {
+      if (sql.includes("SELECT latest.*")) {
+        assert.match(sql, /DISTINCT ON \(cl.child_id/);
+        assert.match(sql, /latest.deleted_at IS NULL/);
+        return [{ id: "routine", family_id: "family", child_id: "child", created_by_user_id: scenario === "other-user" ? "another" : "user", first_name: "Test", data: { type: scenario === "drink" ? "drink" : "food", routine_reminder: scenario === "cancelled" ? null : {dueAt, leadMinutes: 30} } }];
+      }
+      if (sql.includes("FROM family_members")) return [{ id: "user", settings: { pushEnabled: scenario !== "off", timeZone: "Europe/London" } }];
+      if (sql.includes("FROM notification_events")) return scenario === "duplicate" ? [{id:"sent"}] : [];
+      if (sql.includes("SELECT id, endpoint, subscription")) return [{id:"phone", subscription:{platform:"ios"}}];
+      return [];
+    };
+    try {
+      const result = await runDueReminderScan(now);
+      assert.equal(result.foodDrink, ["food", "drink"].includes(scenario) ? 1 : 0, scenario);
+      assert.equal(appleSends, ["food", "drink"].includes(scenario) ? 1 : 0, scenario);
+    } finally { queryHandler = null; }
+  }
+});
+
+test("ActivityKit delivery replaces the ordinary alert and failures fall back without losing the reminder",async()=>{
+  appleError=null;appleDeliveries.length=0;
+  subscriptions=[{id:'iphone',subscription:{platform:'ios',token:'cd'.repeat(32),liveActivityToken:'ab'.repeat(32)}}];
+  const payload={title:'Drink reminder',body:'Next drink soon',routineActivity:{id:'log',childId:'child',kind:'drink',dueAt:Date.now()/1000+1800}};
+  try {
+    assert.equal((await sendPushToUser('user',payload)).sent,1);
+    assert.equal(appleDeliveries.length,1);assert.equal(appleDeliveries[0].options.liveActivity,true);
+    assert.equal(appleDeliveries[0].subscription.token,'ab'.repeat(32));
+    liveActivityError=Error('Expired ActivityKit token');appleDeliveries.length=0;
+    assert.equal((await sendPushToUser('user',payload)).sent,1);
+    assert.equal(appleDeliveries.length,2);assert.equal(appleDeliveries[1].subscription.token,'cd'.repeat(32));
+    assert.ok(queries.some(q=>q.sql.includes("subscription=subscription - 'liveActivityToken'")));
+  } finally {liveActivityError=null;subscriptions=[];}
 });

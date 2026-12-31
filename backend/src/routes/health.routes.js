@@ -1,3 +1,4 @@
+import {familyExperienceSchemaReady} from "../services/familyExperienceSchema.js";
 import { Router } from "express";
 import { query } from "../db/pool.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
@@ -9,6 +10,8 @@ healthRouter.get("/", (req, res) => {
     data: {
       ok: true,
       service: "familytrack-backend",
+      release: "family-experience-2026-12-31",
+      familyExperienceReady: familyExperienceSchemaReady(),
       checkedAt: new Date().toISOString(),
     },
     error: null,

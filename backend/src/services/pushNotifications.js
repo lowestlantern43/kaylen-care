@@ -1,3 +1,4 @@
+import {validLiveActivityToken} from './liveActivityPayload.js';
 import webPush from "web-push";
 import { hasResolvedDose } from "./medicationReminderMatching.js";
 import { applePushReady, sendApplePush } from "./applePush.js";
@@ -90,7 +91,9 @@ export async function savePushSubscription({
   }
 
   if (isApple) {
+    const liveToken=validLiveActivityToken(subscription.liveActivityToken) ? subscription.liveActivityToken.toLowerCase() : null;
     subscription = { platform: "ios", token: subscription.token.toLowerCase() };
+    if (liveToken) subscription.liveActivityToken=liveToken;
     // A shared phone must not continue receiving the previous account's reminders.
     await query(`UPDATE push_subscriptions SET enabled = false, updated_at = now()
       WHERE endpoint = $1 AND user_id <> $2`, [endpoint, userId]);
@@ -172,7 +175,16 @@ export async function sendPushToUser(userId, payload, endpoint = null) {
     rows.map(async (row) => {
       try {
         if (row.subscription.platform === "ios") {
-          await sendApplePush(row.subscription, payload);
+          let liveSent=false;
+          if (payload.routineActivity && validLiveActivityToken(row.subscription.liveActivityToken)) {
+            try {
+              await sendApplePush({token:row.subscription.liveActivityToken},payload,undefined,{liveActivity:true});
+              liveSent=true;
+            } catch {
+              await query(`UPDATE push_subscriptions SET subscription=subscription - 'liveActivityToken' WHERE id=$1`,[row.id]);
+            }
+          }
+          if (!liveSent) await sendApplePush(row.subscription, payload);
         } else {
           if (!hasPushConfig) throw new Error("Browser push is not configured.");
           await webPush.sendNotification(row.subscription, JSON.stringify(payload));
@@ -506,6 +518,7 @@ async function sendReminderOnce({
   title,
   body,
   url = "/",
+  routineActivity,
 }) {
   const userId = typeof user === "string" ? user : user.id;
   const { careAccessAllowed } = await import("./privacyConsent.js");
@@ -533,6 +546,7 @@ async function sendReminderOnce({
     url,
     tag: reminderKey,
     type,
+    ...(routineActivity ? {routineActivity} : {}),
   });
 
   let emailDelivery = null;
@@ -586,6 +600,7 @@ export async function runDueReminderScan(now = new Date()) {
   const results = {
     medication: 0,
     appointments: 0,
+    foodDrink: 0,
     hydration: 0,
     noLogsToday: 0,
     trialEmails: 0,
@@ -695,6 +710,43 @@ export async function runDueReminderScan(now = new Date()) {
       });
       if (result.skippedDuplicate) results.duplicates += 1;
       else results.appointments += result.sent || 0;
+    }
+  }
+
+  // Rank all entries, including those without a reminder, before selecting the
+  // latest one. Logging again therefore also cancels an older pending reminder.
+  const { rows: routineRows } = await query(`
+    SELECT latest.*, c.first_name FROM (
+      SELECT DISTINCT ON (cl.child_id, COALESCE(cl.data->>'type', 'food'))
+        cl.id, cl.family_id, cl.child_id, cl.created_by_user_id, cl.data, cl.deleted_at
+      FROM care_logs cl
+      WHERE cl.category = 'food'
+        AND NOT COALESCE((cl.data->>'feeding') = 'true', false)
+      ORDER BY cl.child_id, COALESCE(cl.data->>'type', 'food'),
+        cl.log_date DESC, cl.log_time DESC NULLS LAST, cl.created_at DESC, cl.id DESC
+    ) latest JOIN children c ON c.id = latest.child_id
+    WHERE c.deleted_at IS NULL AND latest.deleted_at IS NULL
+      AND latest.data->'routine_reminder' IS NOT NULL
+  `);
+  for (const row of routineRows) {
+    const reminder = row.data?.routine_reminder;
+    const due = typeof reminder?.dueAt === 'string' ? Date.parse(reminder.dueAt) : NaN;
+    const notifyAt = due - 30 * 60000;
+    // Retry briefly if delivery failed, but never send an already-due reminder.
+    if (!Number.isFinite(due) || now.getTime() < notifyAt || now.getTime() >= due) continue;
+    const users = await familyReminderUsers(row.family_id, 'foodDrink');
+    for (const user of users.filter(user => user.id === row.created_by_user_id)) {
+      const kind = row.data.type === 'drink' ? 'drink' : 'food';
+      const time = new Intl.DateTimeFormat('en-GB', { timeZone: userReminderTimeZone(user), hour: '2-digit', minute: '2-digit' }).format(new Date(due));
+      const result = await sendReminderOnce({
+        user, familyId: row.family_id, childId: row.child_id, type: 'foodDrink',
+        reminderKey: `foodDrink:${row.id}:${reminder.dueAt}`,
+        title: kind === 'drink' ? 'Drink reminder' : 'Food reminder',
+        body: `${row.first_name || 'Your child'}: the next ${kind} time you set is ${time}.`,
+        routineActivity:{id:`${row.id}:${new Date(due).toISOString()}`,childId:row.child_id,kind,dueAt:due/1000},
+      });
+      if (result.skippedDuplicate) results.duplicates += 1;
+      else results.foodDrink += result.sent || 0;
     }
   }
 

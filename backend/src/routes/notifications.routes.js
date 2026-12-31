@@ -4,6 +4,7 @@ import { requirePlatformAdmin } from "../middleware/platformAdmin.js";
 import { query } from "../db/pool.js";
 import { asyncHandler } from "../utils/asyncHandler.js";
 import { badRequest } from "../utils/httpError.js";
+import {validLiveActivityToken} from "../services/liveActivityPayload.js";
 import {
   disablePushSubscription,
   ensureNotificationSchema,
@@ -16,6 +17,15 @@ import {
 export const notificationsRouter = Router();
 
 notificationsRouter.use(requireAuth);
+notificationsRouter.post('/live-activity-token', asyncHandler(async (req,res)=>{
+  const {endpoint,token}=req.body||{};
+  if (typeof endpoint!=='string'||!endpoint.startsWith('apns:')||!validLiveActivityToken(token)) throw badRequest('Invalid iPhone Live Activity registration.');
+  await ensureNotificationSchema();
+  const {rows}=await query(`UPDATE push_subscriptions SET subscription=jsonb_set(subscription,'{liveActivityToken}',to_jsonb($3::text)),updated_at=now()
+    WHERE user_id=$1 AND endpoint=$2 AND enabled=true AND subscription->>'platform'='ios' RETURNING id`,[req.user.id,endpoint,token.toLowerCase()]);
+  if(!rows[0]) throw badRequest('Enable notifications on this iPhone first.');
+  res.json({data:{saved:true},error:null});
+}));
 
 const DEFAULT_NOTIFICATION_SETTINGS = {
   pushEnabled: false,
@@ -47,6 +57,10 @@ function normaliseSettings(value = {}) {
       hydration: Boolean(types.hydration),
       noLogsToday: Boolean(types.noLogsToday),
     },
+    foodDrinkDefaults: Object.fromEntries([["food", 180], ["drink", 120]].map(([kind, fallback]) => {
+      const minutes = Number(value.foodDrinkDefaults?.[kind]);
+      return [kind, [45,60,90,120,150,180,240,300,360,480,720].includes(minutes) ? minutes : fallback];
+    })),
     childSettings,
     timeZone:
       typeof value.timeZone === "string" && value.timeZone.trim()
