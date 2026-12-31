@@ -1,0 +1,30 @@
+name: FamilyTrack App Store release
+on:
+  push:
+    branches: [codex/ios-companion]
+    paths: [.github/workflows/ios-app-store.yml, .github/scripts/app-store-release.mjs]
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: familytrack-app-store-release
+  cancel-in-progress: false
+jobs:
+  app-store:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - name: Inspect App Store release readiness
+        env:
+          APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
+          APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
+          APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
+          APP_BUNDLE_ID: care.familytrack.app
+          APP_VERSION: '1.4'
+          APP_BUILD_NUMBER: '71'
+          APP_STORE_RELEASE_MODE: inspect
+        run: node .github/scripts/app-store-release.mjs
