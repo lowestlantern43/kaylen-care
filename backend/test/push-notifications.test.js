@@ -199,3 +199,29 @@ test("ActivityKit delivery replaces the ordinary alert and failures fall back wi
     assert.ok(queries.some(q=>q.sql.includes("subscription=subscription - 'liveActivityToken'")));
   } finally {liveActivityError=null;subscriptions=[];}
 });
+
+test('medication Island delivery is gated by native capability and resolves recorded doses before sending',async()=>{
+  const now=new Date('2026-12-31T12:05:00Z');
+  for(const scenario of ['old-app','new-app','given','skipped','opted-out','window-only']){
+    appleDeliveries.length=0;
+    queryHandler=(sql)=>{
+      if(sql.includes('cp.current_medications'))return {rows:[]}.rows.concat([{family_id:'family',child_id:'child',first_name:'Alex-Junior',current_medications:scenario==='window-only'?'Example|5|ml||active||required|afternoon|every_day':'Example|5|ml|12:00|active||required||every_day'}]);
+      if(sql.includes('FROM family_members'))return [{id:'user',settings:{pushEnabled:true,timeZone:'Europe/London',types:{medication:scenario!=='opted-out'}}}];
+      if(sql.includes("category = 'medication'"))return ['given','skipped'].includes(scenario)?[{log_time:'12:00',data:{medicine:'Example',status:scenario}}]:[];
+      if(sql.includes('SELECT id, endpoint, subscription'))return [{id:'phone',subscription:{platform:'ios',token:'cd'.repeat(32),liveActivityToken:'ab'.repeat(32),liveActivityVersion:scenario==='old-app'?1:2}}];
+      return [];
+    };
+    try {
+      const result=await runDueReminderScan(scenario==='window-only'?new Date('2026-12-31T13:05:00Z'):now);
+      const suppressed=['given','skipped','opted-out'].includes(scenario);
+      assert.equal(result.medication,suppressed?0:1,scenario);
+      if(suppressed){assert.equal(appleDeliveries.length,0);continue;}
+      assert.equal(appleDeliveries[0].options?.liveActivity===true,scenario==='new-app',scenario);
+      if(scenario==='new-app'){
+        assert.equal(appleDeliveries[0].payload.routineActivity.profileName,'Alex-Junior');
+        assert.equal(appleDeliveries[0].payload.routineActivity.medicineLabel,'Example · 5 ml');
+        assert.equal(appleDeliveries[0].payload.routineActivity.dueAt,Date.parse('2026-12-31T12:00:00Z')/1000);
+      }
+    } finally {queryHandler=null;}
+  }
+});

@@ -92,8 +92,9 @@ export async function savePushSubscription({
 
   if (isApple) {
     const liveToken=validLiveActivityToken(subscription.liveActivityToken) ? subscription.liveActivityToken.toLowerCase() : null;
+    const liveActivityVersion=subscription.liveActivityVersion===2?2:1;
     subscription = { platform: "ios", token: subscription.token.toLowerCase() };
-    if (liveToken) subscription.liveActivityToken=liveToken;
+    if (liveToken) {subscription.liveActivityToken=liveToken;subscription.liveActivityVersion=liveActivityVersion;}
     // A shared phone must not continue receiving the previous account's reminders.
     await query(`UPDATE push_subscriptions SET enabled = false, updated_at = now()
       WHERE endpoint = $1 AND user_id <> $2`, [endpoint, userId]);
@@ -176,7 +177,7 @@ export async function sendPushToUser(userId, payload, endpoint = null) {
       try {
         if (row.subscription.platform === "ios") {
           let liveSent=false;
-          if (payload.routineActivity && validLiveActivityToken(row.subscription.liveActivityToken)) {
+          if (payload.routineActivity && validLiveActivityToken(row.subscription.liveActivityToken) && (payload.routineActivity.kind!=='medication' || row.subscription.liveActivityVersion===2)) {
             try {
               await sendApplePush({token:row.subscription.liveActivityToken},payload,undefined,{liveActivity:true});
               liveSent=true;
@@ -326,6 +327,7 @@ const parseMedicationProfile = (value = "") =>
       return {
         name,
         dose: [doseAmount, doseUnit].filter(Boolean).join(" "),
+        hasExplicitTimes: parsedTimes.length > 0,
         times: parsedTimes.length
           ? parsedTimes
           : timeWindows
@@ -662,6 +664,7 @@ export async function runDueReminderScan(now = new Date()) {
             reminderKey: `medication:${row.child_id}:${userCurrent.date}:${medicine.name}:${time}`,
             title: "Medication reminder",
             body: `${row.first_name}: ${medicine.name}${medicine.dose ? ` (${medicine.dose})` : ""} is due.`,
+            ...(medicine.hasExplicitTimes ? {routineActivity:{id:`med:${row.child_id}:${userCurrent.date}:${time}:${String(medicine.name||'').slice(0,80)}`,childId:row.child_id,familyId:row.family_id,kind:'medication',profileName:row.first_name||'Care profile',medicineLabel:[medicine.name,medicine.dose].filter(Boolean).join(' · '),dueAt:Math.floor(now.getTime()/60000)*60-minutesSinceDue*60}} : {}),
             url: "/",
           });
           if (result.skippedDuplicate) results.duplicates += 1;
@@ -743,7 +746,7 @@ export async function runDueReminderScan(now = new Date()) {
         reminderKey: `foodDrink:${row.id}:${reminder.dueAt}`,
         title: kind === 'drink' ? 'Drink reminder' : 'Food reminder',
         body: `${row.first_name || 'Your child'}: the next ${kind} time you set is ${time}.`,
-        routineActivity:{id:`${row.id}:${new Date(due).toISOString()}`,childId:row.child_id,kind,dueAt:due/1000},
+        routineActivity:{id:`${row.id}:${new Date(due).toISOString()}`,childId:row.child_id,familyId:row.family_id,kind,profileName:row.first_name||'Care profile',dueAt:due/1000},
       });
       if (result.skippedDuplicate) results.duplicates += 1;
       else results.foodDrink += result.sent || 0;
