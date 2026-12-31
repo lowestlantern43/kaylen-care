@@ -9,6 +9,9 @@ import PrivacyGate from "./PrivacyGate";
 import { IS_NATIVE_APP } from "./platform";
 import { hasNativePush, nativePermission, registerNativePush, disableNativePush, currentPushEndpoint, savedNativePush, listenForPushTap, promptNativePushAfterSignIn } from "./nativePush";
 import CompanionAccessScreen from "./CompanionAccessScreen";
+import ProductFeedbackPrompt from './components/ProductFeedbackPrompt';
+import ProductFeedbackAdmin from './components/ProductFeedbackAdmin';
+import {DEFAULT_FOOD_DRINK_INTERVALS, FOOD_DRINK_INTERVALS, loadFoodDrinkIntervals, saveFoodDrinkIntervals} from './foodDrinkReminderPreferences';
 import "./settings-layout.css";
 import "./profile-switcher.css";
 import { Component, useEffect, useMemo, useRef, useState } from "react";
@@ -3273,6 +3276,9 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
   const [notificationSettings, setNotificationSettings] = useState(
     DEFAULT_NOTIFICATION_SETTINGS,
   );
+  const [foodDrinkIntervals, setFoodDrinkIntervals] = useState(DEFAULT_FOOD_DRINK_INTERVALS);
+  const [foodDrinkIntervalsBusy, setFoodDrinkIntervalsBusy] = useState(true);
+  const foodDrinkSaveInProgress = useRef(false);
   const [notificationConfig, setNotificationConfig] = useState({
     enabled: false,
     publicKey: "",
@@ -3632,6 +3638,38 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
       tapListener?.then((handle) => handle.remove()).catch(() => {});
     };
   }, [session?.user?.id]);
+
+  useEffect(() => {
+    let active = true;
+    setFoodDrinkIntervalsBusy(true);
+    loadFoodDrinkIntervals(api).then(value => {
+      if (active) setFoodDrinkIntervals(value);
+    }).catch(error => {
+      if (active) setNotificationStatusMessage(error.message || 'Reminder intervals could not be loaded.');
+    }).finally(() => { if (active) setFoodDrinkIntervalsBusy(false); });
+    return () => { active = false; };
+  }, [session?.user?.id]);
+
+  const updateFoodDrinkInterval = async (kind, minutes) => {
+    if (foodDrinkSaveInProgress.current) return;
+    foodDrinkSaveInProgress.current = true;
+    setFoodDrinkIntervalsBusy(true);
+    const previous = foodDrinkIntervals;
+    const next = {...previous, [kind]: minutes};
+    setFoodDrinkIntervals(next);
+    try {
+      setFoodDrinkIntervals(await saveFoodDrinkIntervals(api, next));
+      setNotificationStatusMessage('Food and drink reminder intervals saved.');
+      showToast({message:'Reminder interval saved',type:'success'});
+    } catch (error) {
+      setFoodDrinkIntervals(previous);
+      setNotificationStatusMessage(error.message || 'Reminder interval could not be saved.');
+      showToast({message:'Reminder interval could not be saved',type:'error'});
+    } finally {
+      foodDrinkSaveInProgress.current = false;
+      setFoodDrinkIntervalsBusy(false);
+    }
+  };
 
   const saveNotificationSettings = async (nextSettings) => {
     const normalised = normaliseNotificationSettings({
@@ -9480,8 +9518,8 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
                     <h4 className="font-bold text-slate-900">Food and drink reminder defaults</h4>
                     <p className="mt-1 text-sm text-slate-600">Choose your usual time between entries. Reminders stay off until you select one when logging food or a drink. Each reminder arrives 30 minutes before the next time.</p>
                     <div className="mt-3 grid gap-3 sm:grid-cols-2">
-                      {[["food", "Next food after"], ["drink", "Next drink after"]].map(([kind, label]) => <label key={kind} className="text-sm font-bold">{label}<select className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-3" value={notificationSettings.foodDrinkDefaults?.[kind] || (kind === "food" ? 180 : 120)} onChange={event => saveNotificationSettings({...notificationSettings, foodDrinkDefaults: {...notificationSettings.foodDrinkDefaults, [kind]: Number(event.target.value)}})}>
-                        {[45,60,90,120,150,180,240,300,360,480,720].map(minutes => <option key={minutes} value={minutes}>{minutes < 60 ? `${minutes} minutes` : `${minutes / 60} hours`}</option>)}
+                      {[["food", "Next food after"], ["drink", "Next drink after"]].map(([kind, label]) => <label key={kind} className="text-sm font-bold">{label}<select disabled={foodDrinkIntervalsBusy} className="mt-1 w-full rounded-xl border border-slate-300 bg-white p-3 disabled:opacity-50" value={foodDrinkIntervals[kind]} onChange={event => updateFoodDrinkInterval(kind, Number(event.target.value))}>
+                        {FOOD_DRINK_INTERVALS.map(minutes => <option key={minutes} value={minutes}>{minutes < 60 ? `${minutes} minutes` : `${minutes / 60} hours`}</option>)}
                       </select></label>)}
                     </div>
                   </div>}
@@ -10225,6 +10263,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
                       ["Stats", "stats", "bg-slate-50 text-slate-800"],
                       ["Invite user", "families", "bg-sky-50 text-sky-800"],
                       ["View issues", "issues", "bg-purple-50 text-purple-800"],
+                      ["Family feedback", "feedback", "bg-violet-50 text-violet-800"],
                       ["Revenue", "revenue", "bg-emerald-50 text-emerald-800"],
                       ["Storage", "storage", "bg-cyan-50 text-cyan-800"],
                       ["Subscriptions", "billing", "bg-amber-50 text-amber-800"],
@@ -10251,6 +10290,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
                     ["accounts", "Accounts"],
                     ["families", "Families"],
                     ["issues", "Issues"],
+                    ["feedback", "Feedback"],
                     ["storage", "Storage"],
                     ["billing", "Billing"],
                   ].map(([tabId, label]) => (
@@ -11196,6 +11236,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
                   </section>
                 ) : null}
 
+                {platformAdminTab === 'feedback' && <ProductFeedbackAdmin/>}
                 {platformAdminTab === "issues" ? (
                   <IssueAdminPanel
                     issues={filteredPlatformIssues}
@@ -13325,7 +13366,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
         resetKey={`${selectedFamily.familyId || ""}:${selectedChild.id || ""}`}
       >
         <KaylenCareMonitorDashboard
-          notificationSettings={notificationSettings}
+          notificationSettings={{...notificationSettings, foodDrinkDefaults:foodDrinkIntervals}}
           familyId={selectedFamily.familyId}
           childId={selectedChild.id}
           childName={selectedChild.firstName || selectedChild.first_name}
@@ -15307,6 +15348,7 @@ export default function SaasApp() {
 
   return (
     <PrivacyGate key={session.user.id} onLogout={logout}>
+      <ProductFeedbackPrompt key={session.user.id} userId={session.user.id} isAdmin={Boolean(session.user.isPlatformAdmin)}/>
       <WorkspaceGate session={session} onLogout={logout} publicPricing={publicPricing} />
     </PrivacyGate>
   );

@@ -1,5 +1,6 @@
 import {foodDrinkSuggestions} from "./foodDrinkSuggestions";
 import FoodDrinkTimers from './components/FoodDrinkTimers';
+import VisualRoutineBoard from './components/VisualRoutineBoard';
 import { medicationVisibleNow } from "./medicationVisibility";
 import {calendarOnlyAttendance} from './attendanceCalendar';
 import DashboardLayout from './components/DashboardLayout';
@@ -16284,6 +16285,7 @@ export default function KaylenCareMonitorDashboard({
 
         <div className="mb-4">
           <DashboardLayout editing={isReorderMode} setEditing={setIsReorderMode} key={currentUser?.id||'local'} storageKey={`familytrack:tiles:v2:${currentUser?.id||'local'}`} legacyStorageKey={`familytrack:tiles:v1:${currentUser?.id||'local'}:${familyId}:${childId}`} items={[
+            {id:'visual-routine',label:'Visual routine',wide:true,content:useSaasApi ? <VisualRoutineBoard key={`${familyId}:${childId}`} familyId={familyId} childId={childId} childName={childName} canChange={!isReadOnly && accountAccess?.canEditLogs !== false && ['owner','parent','carer'].includes(familyRole)}/> : null},
             {id:'hydration',label:'Hydration',wide:true,content:(isModuleEnabled("drink") ? (
               <article className="relative overflow-hidden rounded-[1.55rem] border border-sky-200 bg-gradient-to-br from-sky-100 via-cyan-50 to-white p-4 text-left shadow-md shadow-sky-100/70 transition">
                 <button

@@ -50,11 +50,14 @@ export async function automaticallyDeleteUnlinkedAccount(userId) {
       WHERE c.contype = 'f' AND c.confrelid = 'users'::regclass
         AND array_length(c.conkey, 1) = 1
     `);
-    const disposable = new Set(["privacy_consent_events", "account_deletion_requests", "user_preferences", "push_subscriptions", "notification_events"]);
+    const disposable = new Set(["privacy_consent_events", "account_deletion_requests", "user_preferences", "push_subscriptions", "notification_events", "product_feedback_answers"]);
     const quote = (identifier) => `"${identifier.replaceAll('"', '""')}"`;
     for (const reference of references) {
-      if (reference.schema === "public" && disposable.has(reference.table) && reference.column === "user_id") {
-        await client.query(`DELETE FROM ${quote(reference.schema)}.${quote(reference.table)} WHERE user_id = $1`, [userId]);
+      if (reference.schema === "public" && (
+        (disposable.has(reference.table) && reference.column === "user_id") ||
+        (reference.table === 'product_feedback_requests' && reference.column === 'target_user_id')
+      )) {
+        await client.query(`DELETE FROM ${quote(reference.schema)}.${quote(reference.table)} WHERE ${quote(reference.column)} = $1`, [userId]);
         continue;
       }
       const { rows } = await client.query(

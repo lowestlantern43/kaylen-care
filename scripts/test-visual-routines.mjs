@@ -1,0 +1,10 @@
+import assert from 'node:assert/strict';
+import {moveRoutineCard, starterRoutine, routinePictures} from '../src/visualRoutines.js';
+const original=structuredClone(starterRoutine);
+const moved=moveRoutineCard(original,0,2);
+assert.deepEqual(moved.map(step=>step.icon),['play','drink','food']);
+assert.deepEqual(original,starterRoutine);
+assert.strictEqual(moveRoutineCard(original,0,-1),original);
+assert.strictEqual(moveRoutineCard(original,0,original.length),original);
+assert.ok(starterRoutine.every(step=>routinePictures[step.icon]));
+console.log('PASS: routine reordering preserves cards, rejects invalid moves and leaves saved state unchanged');

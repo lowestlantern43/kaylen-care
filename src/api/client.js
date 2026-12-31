@@ -207,6 +207,13 @@ export const api = {
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
   getPreference: (key) => request(`/account/preferences/${encodeURIComponent(key)}`),
+  visualRoutine: (familyId, childId) => request(`/families/${familyId}/children/${childId}/routine`),
+  saveVisualRoutine: (familyId, childId, payload) => request(`/families/${familyId}/children/${childId}/routine`, {method:'PATCH', body:JSON.stringify(payload)}),
+  feedbackPrompts: () => request('/product-feedback/prompts'),
+  answerFeedback: payload => request('/product-feedback/answers', {method:'POST', body:JSON.stringify(payload)}),
+  adminProductFeedback: () => request('/product-feedback/admin'),
+  adminRequestFeedback: payload => request('/product-feedback/admin/requests', {method:'POST', body:JSON.stringify(payload)}),
+  adminSetFeedbackRequest: (id, active) => request(`/product-feedback/admin/requests/${id}`, {method:'PATCH', body:JSON.stringify({active})}),
   updatePreference: (key, value) =>
     request(`/account/preferences/${encodeURIComponent(key)}`, {
       method: "PATCH",

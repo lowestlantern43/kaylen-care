@@ -4,7 +4,7 @@
   "version": "0.0.0",
   "type": "module",
   "scripts": {
-    "test:ios": "node scripts/test-ios-companion.mjs",
+    "test:ios": "node scripts/test-ios-companion.mjs && npm run test:reminder-preferences && npm run test:routines",
     "test:notifications": "node scripts/test-native-push.mjs && node --experimental-test-module-mocks --test backend/test/*.test.js",
     "dev": "vite",
     "dev:lan": "vite --host 0.0.0.0",
@@ -12,7 +12,9 @@
     "build:ios": "vite build --mode ios",
     "ios:sync": "npm run build:ios && cap sync ios",
     "ios:open": "cap open ios",
-    "preview": "vite preview"
+    "preview": "vite preview",
+    "test:routines": "node scripts/test-visual-routines.mjs",
+    "test:reminder-preferences": "node scripts/test-food-drink-preferences.mjs"
   },
   "dependencies": {
     "@capacitor/core": "^7.6.9",
