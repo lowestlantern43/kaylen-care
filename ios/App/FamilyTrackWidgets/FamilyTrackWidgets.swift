@@ -492,6 +492,7 @@ struct FamilyTrackWidgetBundle: WidgetBundle {
         FamilyCareWidget(kind: "care", title: "Care", medium: false)
         FamilyCareWidget(kind: "all", title: "Today's care", medium: true)
         FamilyTrackLockScreenWidget()
+        FoodDrinkLiveActivity()
     }
 }
 

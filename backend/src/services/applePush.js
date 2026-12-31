@@ -1,5 +1,6 @@
 import http2 from "node:http2";
 import { createPrivateKey, sign } from "node:crypto";
+import {liveActivityPayload} from './liveActivityPayload.js';
 
 export function applePushConfig(env = process.env) {
   return {
@@ -32,11 +33,11 @@ export function providerToken(settings, now = Date.now()) {
   }).toString("base64url")}`;
 }
 
-export async function sendApplePush(subscription, payload, settings = applePushConfig()) {
+export async function sendApplePush(subscription, payload, settings = applePushConfig(), options = {}) {
   if (!applePushReady(settings)) throw new Error("Apple notifications are awaiting server setup.");
   // The server chooses the APNs environment; clients cannot choose a destination.
   const host = settings.environment === "sandbox" ? "api.sandbox.push.apple.com" : "api.push.apple.com";
-  const body = applePayload(payload);
+  const body = options.liveActivity ? liveActivityPayload(payload) : applePayload(payload);
   if (Buffer.byteLength(body) > 4096) throw new Error("Apple notification is too large.");
   const authorization = `bearer ${providerToken(settings)}`;
   return new Promise((resolve, reject) => {
@@ -53,7 +54,7 @@ export async function sendApplePush(subscription, payload, settings = applePushC
     client.on("error", finish);
     const request = client.request({
       ":method": "POST", ":path": `/3/device/${subscription.token}`,
-      authorization, "apns-topic": settings.topic, "apns-push-type": "alert",
+      authorization, "apns-topic": options.liveActivity ? `${settings.topic}.push-type.liveactivity` : settings.topic, "apns-push-type": options.liveActivity ? "liveactivity" : "alert",
       "apns-priority": "10", "apns-expiration": String(Math.floor(Date.now() / 1000) + 3600),
     });
     let status;

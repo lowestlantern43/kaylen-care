@@ -1,6 +1,7 @@
 import Foundation
 import Capacitor
 import WidgetKit
+import ActivityKit
 
 @objc(WidgetBridgePlugin)
 public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
@@ -11,8 +12,70 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "clear", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connection", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "connect", returnType: CAPPluginReturnPromise),
-        CAPPluginMethod(name: "consumeOpen", returnType: CAPPluginReturnPromise)
+        CAPPluginMethod(name: "consumeOpen", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "liveActivityStatus", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "syncFoodDrinkActivity", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "endLiveActivities", returnType: CAPPluginReturnPromise)
     ]
+    private var activityTokenTask: Task<Void, Never>?
+    override public func load() {
+        if #available(iOS 17.2, *) {
+            activityTokenTask = Task { [weak self] in
+                for await token in Activity<FoodDrinkActivityAttributes>.pushToStartTokenUpdates {
+                    guard !Task.isCancelled else { return }
+                    self?.notifyListeners("liveActivityTokenChanged", data: ["token": token.map { String(format: "%02x", $0) }.joined()])
+                }
+            }
+        }
+    }
+    deinit { activityTokenTask?.cancel() }
+    @objc func liveActivityStatus(_ call: CAPPluginCall) {
+        if #available(iOS 17.2, *) {
+            let token = Activity<FoodDrinkActivityAttributes>.pushToStartToken?.map { String(format: "%02x", $0) }.joined() ?? ""
+            call.resolve(["enabled": ActivityAuthorizationInfo().areActivitiesEnabled, "token": token])
+        } else { call.resolve(["enabled": false, "token": ""]) }
+    }
+    @objc func endLiveActivities(_ call: CAPPluginCall) {
+        Task {
+            if #available(iOS 16.2, *) {
+                for activity in Activity<FoodDrinkActivityAttributes>.activities {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+            call.resolve()
+        }
+    }
+    @objc func syncFoodDrinkActivity(_ call: CAPPluginCall) {
+        guard let childId = call.getString("childId"),
+              let reminders = call.getArray("reminders", JSObject.self), reminders.count <= 2 else {
+            call.reject("Invalid reminder state"); return
+        }
+        Task { @MainActor in
+            if #available(iOS 16.2, *) {
+                let now = Date().timeIntervalSince1970
+                let valid = reminders.filter { item in
+                    guard let dueAt = item["dueAt"] as? Double, let kind = item["kind"] as? String,
+                          item["id"] as? String != nil else { return false }
+                    return ["food", "drink"].contains(kind) && dueAt > now && dueAt - now <= 1800
+                }
+                let ids = Set(valid.compactMap { $0["id"] as? String })
+                for activity in Activity<FoodDrinkActivityAttributes>.activities where activity.attributes.childId == childId && !ids.contains(activity.attributes.reminderId) {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+                // Foreground sync also repairs an unavailable or delayed push.
+                if ActivityAuthorizationInfo().areActivitiesEnabled && UIApplication.shared.applicationState == .active {
+                    for item in valid {
+                        guard let id = item["id"] as? String, let kind = item["kind"] as? String, let dueAt = item["dueAt"] as? Double,
+                              !Activity<FoodDrinkActivityAttributes>.activities.contains(where: { $0.attributes.reminderId == id }) else { continue }
+                        let attributes = FoodDrinkActivityAttributes(reminderId: id, childId: childId, kind: kind)
+                        let state = FoodDrinkActivityAttributes.ContentState(startedAt: dueAt - 1800, dueAt: dueAt)
+                        _ = try? Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: Date(timeIntervalSince1970: dueAt)), pushType: nil)
+                    }
+                }
+            }
+            call.resolve()
+        }
+    }
     private var file: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: "group.care.familytrack.app")?.appendingPathComponent("widgets.json")
     }
@@ -59,6 +122,13 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         call.resolve(["url": value])
     }
     @objc func clear(_ call: CAPPluginCall) {
+        Task {
+            if #available(iOS 16.2, *) {
+                for activity in Activity<FoodDrinkActivityAttributes>.activities {
+                    await activity.end(nil, dismissalPolicy: .immediate)
+                }
+            }
+        }
         let previous = WidgetBackground.grant()
         if let access = WidgetBackground.url("widget-access.json") { try? FileManager.default.removeItem(at: access) }
         if let file = file { try? FileManager.default.removeItem(at: file) }

@@ -11,6 +11,7 @@ import { hasNativePush, nativePermission, registerNativePush, disableNativePush,
 import CompanionAccessScreen from "./CompanionAccessScreen";
 import ProductFeedbackPrompt from './components/ProductFeedbackPrompt';
 import ProductFeedbackAdmin from './components/ProductFeedbackAdmin';
+import {listenForLiveActivityToken} from './nativeLiveActivities';
 import {DEFAULT_FOOD_DRINK_INTERVALS, FOOD_DRINK_INTERVALS, loadFoodDrinkIntervals, saveFoodDrinkIntervals} from './foodDrinkReminderPreferences';
 import "./settings-layout.css";
 import "./profile-switcher.css";
@@ -3632,10 +3633,17 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
     const onVisible = () => { if (document.visibilityState === "visible") loadNotificationPreferences(); };
     document.addEventListener("visibilitychange", onVisible);
     const tapListener = hasNativePush() ? listenForPushTap() : null;
+    const activityListener = listenForLiveActivityToken(async token => {
+      const saved = savedNativePush();
+      if (!ignore && saved?.userId === session.user.id && saved?.endpoint) {
+        await api.saveLiveActivityToken(saved.endpoint,token).catch(()=>{});
+      }
+    }).catch(()=>null);
     return () => {
       ignore = true;
       document.removeEventListener("visibilitychange", onVisible);
       tapListener?.then((handle) => handle.remove()).catch(() => {});
+      activityListener.then(handle=>handle?.remove()).catch(()=>{});
     };
   }, [session?.user?.id]);
 

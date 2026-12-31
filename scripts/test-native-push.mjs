@@ -19,7 +19,7 @@ globalThis.__push = {
 const output = await build({ entryPoints: ["src/nativePush.js"], bundle: true, write: false, format: "esm", plugins: [{ name: "native-double", setup(b) {
   b.onResolve({ filter: /^@capacitor\// }, args => ({ path: args.path, namespace: "test" }));
   b.onLoad({ filter: /.*/, namespace: "test" }, args => ({ contents: args.path.endsWith("core")
-    ? 'export const Capacitor = { getPlatform: () => "ios", isPluginAvailable: () => true };'
+    ? 'export const Capacitor = { getPlatform: () => "ios", isPluginAvailable: () => true }; export const registerPlugin=()=>({liveActivityStatus:async()=>({enabled:false}),endLiveActivities:async()=>{}});'
     : 'export const PushNotifications = globalThis.__push;' }));
 } }] });
 const push = await import(`data:text/javascript;base64,${Buffer.from(output.outputFiles[0].text).toString("base64")}`);

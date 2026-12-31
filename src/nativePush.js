@@ -1,5 +1,6 @@
 import { Capacitor } from "@capacitor/core";
 import { PushNotifications } from "@capacitor/push-notifications";
+import {liveActivityRegistration, endNativeLiveActivities} from "./nativeLiveActivities";
 
 export const hasNativePush = () => Capacitor.getPlatform() === "ios";
 const storageKey = "familytrack-native-push";
@@ -48,7 +49,7 @@ export async function registerNativePush(api, userId, ask = false) {
           await PushNotifications.register();
         })().catch(reject);
       });
-      const saved = await api.savePushSubscription({ subscription: { platform: "ios", token }, deviceLabel: "iPhone / iPad app" });
+      const saved = await api.savePushSubscription({ subscription: { platform: "ios", token, ...await liveActivityRegistration() }, deviceLabel: "iPhone / iPad app" });
       localStorage.setItem(storageKey, JSON.stringify({ endpoint: saved.endpoint, userId }));
       return saved.endpoint;
     } finally {
@@ -81,6 +82,7 @@ export async function disableNativePush(api) {
   }
   if (!disconnected) throw disconnectError || new Error("Could not disconnect reminders.");
   localStorage.removeItem(storageKey);
+  await endNativeLiveActivities();
 }
 
 export async function currentPushEndpoint() {

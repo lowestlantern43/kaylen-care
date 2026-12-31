@@ -1,3 +1,4 @@
+import {validLiveActivityToken} from './liveActivityPayload.js';
 import webPush from "web-push";
 import { hasResolvedDose } from "./medicationReminderMatching.js";
 import { applePushReady, sendApplePush } from "./applePush.js";
@@ -90,7 +91,9 @@ export async function savePushSubscription({
   }
 
   if (isApple) {
+    const liveToken=validLiveActivityToken(subscription.liveActivityToken) ? subscription.liveActivityToken.toLowerCase() : null;
     subscription = { platform: "ios", token: subscription.token.toLowerCase() };
+    if (liveToken) subscription.liveActivityToken=liveToken;
     // A shared phone must not continue receiving the previous account's reminders.
     await query(`UPDATE push_subscriptions SET enabled = false, updated_at = now()
       WHERE endpoint = $1 AND user_id <> $2`, [endpoint, userId]);
@@ -172,7 +175,16 @@ export async function sendPushToUser(userId, payload, endpoint = null) {
     rows.map(async (row) => {
       try {
         if (row.subscription.platform === "ios") {
-          await sendApplePush(row.subscription, payload);
+          let liveSent=false;
+          if (payload.routineActivity && validLiveActivityToken(row.subscription.liveActivityToken)) {
+            try {
+              await sendApplePush({token:row.subscription.liveActivityToken},payload,undefined,{liveActivity:true});
+              liveSent=true;
+            } catch {
+              await query(`UPDATE push_subscriptions SET subscription=subscription - 'liveActivityToken' WHERE id=$1`,[row.id]);
+            }
+          }
+          if (!liveSent) await sendApplePush(row.subscription, payload);
         } else {
           if (!hasPushConfig) throw new Error("Browser push is not configured.");
           await webPush.sendNotification(row.subscription, JSON.stringify(payload));
@@ -505,6 +517,7 @@ async function sendReminderOnce({
   title,
   body,
   url = "/",
+  routineActivity,
 }) {
   const userId = typeof user === "string" ? user : user.id;
   const { careAccessAllowed } = await import("./privacyConsent.js");
@@ -532,6 +545,7 @@ async function sendReminderOnce({
     url,
     tag: reminderKey,
     type,
+    ...(routineActivity ? {routineActivity} : {}),
   });
 
   let emailDelivery = null;
@@ -728,6 +742,7 @@ export async function runDueReminderScan(now = new Date()) {
         reminderKey: `foodDrink:${row.id}:${reminder.dueAt}`,
         title: kind === 'drink' ? 'Drink reminder' : 'Food reminder',
         body: `${row.first_name || 'Your child'}: the next ${kind} time you set is ${time}.`,
+        routineActivity:{id:`${row.id}:${new Date(due).toISOString()}`,childId:row.child_id,kind,dueAt:due/1000},
       });
       if (result.skippedDuplicate) results.duplicates += 1;
       else results.foodDrink += result.sent || 0;

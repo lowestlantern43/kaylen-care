@@ -1,6 +1,7 @@
 import {foodDrinkSuggestions} from "./foodDrinkSuggestions";
 import FoodDrinkTimers from './components/FoodDrinkTimers';
 import VisualRoutineBoard from './components/VisualRoutineBoard';
+import {syncFoodDrinkActivity} from './nativeLiveActivities';
 import { medicationVisibleNow } from "./medicationVisibility";
 import {calendarOnlyAttendance} from './attendanceCalendar';
 import DashboardLayout from './components/DashboardLayout';
@@ -1040,6 +1041,14 @@ export default function KaylenCareMonitorDashboard({
   const [loadedLogs, setLoadedLogs] = useState({ scope: "", entries: [], loadedAt: 0 });
   const sharedLog = loadedLogs.scope === logScope ? loadedLogs.entries : [];
   const logsReady = !useSaasApi || loadedLogs.scope === logScope;
+  useEffect(() => {
+    if (!useSaasApi || !logsReady || !childId) return;
+    const sync = () => { if (document.visibilityState !== 'hidden') syncFoodDrinkActivity(notificationSettings.pushEnabled ? sharedLog : [],childId); };
+    sync();
+    const timer=setInterval(sync,30000);
+    document.addEventListener('visibilitychange',sync);
+    return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
+  }, [useSaasApi,logsReady,childId,sharedLog,notificationSettings.pushEnabled]);
   const setSharedLog = (entries) => setLoadedLogs({ scope: logScope, entries, loadedAt: Date.now() / 1000 });
   const [widgetLoadedKey, setWidgetLoadedKey] = useState("");
   const [shareCopied, setShareCopied] = useState(false);

@@ -28,6 +28,8 @@ const queries = [];
 let subscriptions = [];
 let appleError;
 let appleSends = 0;
+let liveActivityError;
+const appleDeliveries=[];
 let webSends = 0;
 let queryHandler;
 let consentAccepted = true;
@@ -44,7 +46,7 @@ mock.module("../src/services/email.js", { namedExports: { sendAppEmail: async ()
 mock.module("web-push", { defaultExport: { sendNotification: async () => { webSends++; } } });
 mock.module("../src/services/applePush.js", { namedExports: {
   applePushReady: () => true,
-  sendApplePush: async () => { appleSends++; if (appleError) throw appleError; },
+  sendApplePush: async (subscription,payload,settings,options) => { appleSends++;appleDeliveries.push({subscription,payload,options});if(options?.liveActivity && liveActivityError)throw liveActivityError; if (appleError) throw appleError; },
 } });
 const { savePushSubscription, sendPushToUser, runDueReminderScan } = await import("../src/services/pushNotifications.js");
 
@@ -181,4 +183,19 @@ test("food and drink reminders respect timing, ownership, consent preferences an
       assert.equal(appleSends, ["food", "drink"].includes(scenario) ? 1 : 0, scenario);
     } finally { queryHandler = null; }
   }
+});
+
+test("ActivityKit delivery replaces the ordinary alert and failures fall back without losing the reminder",async()=>{
+  appleError=null;appleDeliveries.length=0;
+  subscriptions=[{id:'iphone',subscription:{platform:'ios',token:'cd'.repeat(32),liveActivityToken:'ab'.repeat(32)}}];
+  const payload={title:'Drink reminder',body:'Next drink soon',routineActivity:{id:'log',childId:'child',kind:'drink',dueAt:Date.now()/1000+1800}};
+  try {
+    assert.equal((await sendPushToUser('user',payload)).sent,1);
+    assert.equal(appleDeliveries.length,1);assert.equal(appleDeliveries[0].options.liveActivity,true);
+    assert.equal(appleDeliveries[0].subscription.token,'ab'.repeat(32));
+    liveActivityError=Error('Expired ActivityKit token');appleDeliveries.length=0;
+    assert.equal((await sendPushToUser('user',payload)).sent,1);
+    assert.equal(appleDeliveries.length,2);assert.equal(appleDeliveries[1].subscription.token,'cd'.repeat(32));
+    assert.ok(queries.some(q=>q.sql.includes("subscription=subscription - 'liveActivityToken'")));
+  } finally {liveActivityError=null;subscriptions=[];}
 });
