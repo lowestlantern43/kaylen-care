@@ -45,10 +45,63 @@ export async function inspectRelease(api,{bundleId='care.familytrack.app',versio
   }
   return {info,app,build,target,previous};
 }
+export const releaseNotes='This update adds optional food and drink reminders with adjustable intervals, countdowns on your Food and Drink tiles, and Live Activity countdowns on supported iPhones.\n\nCreate visual routine cards with a clear Now / Next view, and share optional feedback to help improve FamilyTrack.\n\nIncludes fixes for reminder settings and reliability improvements.';
+const editableStates=new Set(['PREPARE_FOR_SUBMISSION','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED']);
+const reviewFields=['contactFirstName','contactLastName','contactPhone','contactEmail','demoAccountName','demoAccountPassword','demoAccountRequired','notes'];
+const listingFields=['description','keywords','marketingUrl','supportUrl','promotionalText'];
+function attributesFrom(record,fields){return Object.fromEntries(fields.filter(key=>record?.[key]!==null&&record?.[key]!==undefined).map(key=>[key,record[key]]));}
+async function optionalReview(api,id){
+  try{return (await api(`/v1/appStoreVersions/${id}/appStoreReviewDetail`)).data;}
+  catch(error){if(error.message.startsWith('404 '))return null;throw error;}
+}
+export async function prepareRelease(api,options={}) {
+  const initial=await inspectRelease(api,options);
+  const {app,build,previous}=initial;
+  let target=initial.target;
+  if(!target){
+    const attributes={platform:'IOS',versionString:initial.info.version,releaseType:'AFTER_APPROVAL'};
+    if(previous?.attributes?.copyright)attributes.copyright=previous.attributes.copyright;
+    target=(await api('/v1/appStoreVersions',{method:'POST',body:{data:{type:'appStoreVersions',attributes,relationships:{app:{data:{type:'apps',id:app.id}}}}}})).data;
+  }
+  if(!editableStates.has(target.attributes.appStoreState))return {...initial,info:{...initial.info,state:target.attributes.appStoreState,preparationSkipped:true}};
+  await api(`/v1/appStoreVersions/${target.id}`,{method:'PATCH',body:{data:{type:'appStoreVersions',id:target.id,attributes:{releaseType:'AFTER_APPROVAL'}}}});
+  await api(`/v1/appStoreVersions/${target.id}/relationships/build`,{method:'PATCH',body:{data:{type:'builds',id:build.id}}});
+  let localizations=(await api(`/v1/appStoreVersions/${target.id}/appStoreVersionLocalizations?limit=50`)).data||[];
+  if(!localizations.length&&previous){
+    const previousLocales=(await api(`/v1/appStoreVersions/${previous.id}/appStoreVersionLocalizations?limit=50`)).data||[];
+    for(const source of previousLocales){
+      const attrs={...attributesFrom(source.attributes,listingFields),locale:source.attributes.locale};
+      if(source.attributes.locale.startsWith('en'))attrs.whatsNew=releaseNotes;
+      const created=await api('/v1/appStoreVersionLocalizations',{method:'POST',body:{data:{type:'appStoreVersionLocalizations',attributes:attrs,relationships:{appStoreVersion:{data:{type:'appStoreVersions',id:target.id}}}}}});
+      localizations.push(created.data);
+    }
+  }
+  for(const locale of localizations){
+    if(locale.attributes.locale.startsWith('en')){
+      await api(`/v1/appStoreVersionLocalizations/${locale.id}`,{method:'PATCH',body:{data:{type:'appStoreVersionLocalizations',id:locale.id,attributes:{whatsNew:releaseNotes}}}});
+    }
+  }
+  let review=await optionalReview(api,target.id);
+  if(!review&&previous){
+    const source=await optionalReview(api,previous.id);
+    if(source)review=(await api('/v1/appStoreReviewDetails',{method:'POST',body:{data:{type:'appStoreReviewDetails',attributes:attributesFrom(source.attributes,reviewFields),relationships:{appStoreVersion:{data:{type:'appStoreVersions',id:target.id}}}}}})).data;
+  }
+  const final=await inspectRelease(api,options);
+  final.info.reviewDetailsPresent=Boolean(review);
+  final.info.reviewContactComplete=Boolean(review&&['contactFirstName','contactLastName','contactPhone','contactEmail'].every(key=>review.attributes[key]));
+  final.info.reviewDemoAccountComplete=Boolean(review&&(!review.attributes.demoAccountRequired||(review.attributes.demoAccountName&&review.attributes.demoAccountPassword)));
+  final.info.screenshots=[];
+  for(const locale of final.info.localizations||[]){
+    const shots=await api(`/v1/appStoreVersionLocalizations/${locale.id}/appScreenshotSets?include=appScreenshots&limit=50`);
+    final.info.screenshots.push({locale:locale.locale,sets:(shots.data||[]).map(set=>({displayType:set.attributes.screenshotDisplayType,count:set.relationships?.appScreenshots?.data?.length||0}))});
+  }
+  return final;
+}
 export async function main(env=process.env) {
   const mode=env.APP_STORE_RELEASE_MODE||'inspect';
-  if(mode!=='inspect')throw Error('Only inspection is enabled in this preparation step.');
-  const {info}=await inspectRelease(appleClient(appleApiToken(env)),{bundleId:env.APP_BUNDLE_ID||'care.familytrack.app',version:env.APP_VERSION||'1.4',buildNumber:env.APP_BUILD_NUMBER||'71'});
+  if(!['inspect','prepare'].includes(mode))throw Error('Unsupported App Store release action.');
+  const operation=mode==='prepare'?prepareRelease:inspectRelease;
+  const {info}=await operation(appleClient(appleApiToken(env)),{bundleId:env.APP_BUNDLE_ID||'care.familytrack.app',version:env.APP_VERSION||'1.4',buildNumber:env.APP_BUILD_NUMBER||'71'});
   console.log(JSON.stringify(info,null,2));
   if(env.GITHUB_STEP_SUMMARY)appendFileSync(env.GITHUB_STEP_SUMMARY,`## FamilyTrack App Store readiness\n\n\`\`\`json\n${JSON.stringify(info,null,2)}\n\`\`\`\n`);
 }

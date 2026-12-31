@@ -18,7 +18,9 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 22
-      - name: Inspect App Store release readiness
+      - name: Check release preparation
+        run: node .github/scripts/test-app-store-release.mjs
+      - name: Prepare App Store version and release metadata
         env:
           APP_STORE_CONNECT_KEY_ID: ${{ secrets.APP_STORE_CONNECT_KEY_ID }}
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
@@ -26,5 +28,5 @@ jobs:
           APP_BUNDLE_ID: care.familytrack.app
           APP_VERSION: '1.4'
           APP_BUILD_NUMBER: '71'
-          APP_STORE_RELEASE_MODE: inspect
+          APP_STORE_RELEASE_MODE: prepare
         run: node .github/scripts/app-store-release.mjs
