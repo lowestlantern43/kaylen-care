@@ -16154,7 +16154,6 @@ export default function KaylenCareMonitorDashboard({
       {deletedEntryUndo ? <div role="status" className="fixed bottom-24 left-3 right-3 z-[101] flex items-center justify-between gap-2 rounded-xl bg-slate-900 p-4 text-white shadow-lg">Entry deleted.<button type="button" disabled={correctionBusy} className="font-bold underline" onClick={async()=>{setCorrectionBusy(true);try{await api.correctCareLog(deletedEntryUndo.familyId,deletedEntryUndo.id,{action:"restore",expectedUpdatedAt:deletedEntryUndo.updatedAt});setDeletedEntryUndo(null);await refreshCorrectedEntries();}catch(e){showToast?.({message:e.message,type:"error"});}finally{setCorrectionBusy(false);}}}>Undo</button><button type="button" onClick={()=>setDeletedEntryUndo(null)}>Dismiss</button></div> : null}
 
       <div className="mx-auto max-w-6xl px-4 py-4 md:px-6 md:py-8">
-        {IS_NATIVE_APP && useSaasApi && <FoodDrinkTimers entries={sharedLog} childId={childId} onEdit={canCorrectEntries ? setEntryToEdit : undefined}/>}
         {accountAccess && !accountAccess.canAddLogs ? (
           <div className="mb-3 rounded-2xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm font-bold text-amber-900">
             This family account is view-only. Existing diary entries, reports and
@@ -16456,6 +16455,7 @@ export default function KaylenCareMonitorDashboard({
                     <p className={`mt-1 truncate text-xs font-bold text-slate-500 ${card.key==='sleep' && smartInsights.some(i=>i.kind==='sleep') ? 'pr-7' : ''}`}>
                       {card.meta}
                     </p>
+                    {IS_NATIVE_APP && useSaasApi && ['food','drink'].includes(card.key) && <FoodDrinkTimers entries={sharedLog} childId={childId} kind={card.key}/>}
                   </div>
                 </div>
               </button>
