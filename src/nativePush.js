@@ -38,6 +38,7 @@ export async function registerNativePush(api, userId, ask = false) {
       if (ask) throw new Error("Allow FamilyTrack notifications in iPhone Settings, then try again.");
       return null;
     }
+    if (savedNativePush()?.userId && savedNativePush().userId !== userId) await endNativeLiveActivities();
     const handles = [];
     let timer;
     try {

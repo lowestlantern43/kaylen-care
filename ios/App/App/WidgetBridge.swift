@@ -26,7 +26,8 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
                 for await activity in Activity<FoodDrinkActivityAttributes>.activityUpdates {
                     guard !Task.isCancelled else { return }
                     guard activity.activityState == .active || activity.activityState == .stale else { continue }
-                    for previous in Activity<FoodDrinkActivityAttributes>.activities where previous.id != activity.id && previous.attributes.reminderId == activity.attributes.reminderId {
+                    let duplicates = Activity<FoodDrinkActivityAttributes>.activities.filter { $0.attributes.reminderId == activity.attributes.reminderId && ($0.activityState == .active || $0.activityState == .stale) }.sorted { $0.id < $1.id }
+                    for previous in duplicates.dropFirst() {
                         await previous.end(nil, dismissalPolicy: .immediate)
                     }
                 }
@@ -45,7 +46,7 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func liveActivityStatus(_ call: CAPPluginCall) {
         if #available(iOS 17.2, *) {
             let token = Activity<FoodDrinkActivityAttributes>.pushToStartToken?.map { String(format: "%02x", $0) }.joined() ?? ""
-            call.resolve(["enabled": ActivityAuthorizationInfo().areActivitiesEnabled, "token": token])
+            call.resolve(["enabled": ActivityAuthorizationInfo().areActivitiesEnabled, "token": token, "version": 2])
         } else { call.resolve(["enabled": false, "token": ""]) }
     }
     @objc func endLiveActivities(_ call: CAPPluginCall) {
@@ -59,8 +60,9 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
         }
     }
     @objc func syncFoodDrinkActivity(_ call: CAPPluginCall) {
+        let familyId = call.getString("familyId")
         guard let childId = call.getString("childId"),
-              let reminders = call.getArray("reminders", JSObject.self), reminders.count <= 2 else {
+              let reminders = call.getArray("reminders", JSObject.self), reminders.count <= 8 else {
             call.reject("Invalid reminder state"); return
         }
         Task { @MainActor in
@@ -69,11 +71,11 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
                 let valid = reminders.filter { item in
                     guard let dueAt = item["dueAt"] as? Double, let kind = item["kind"] as? String,
                           item["id"] as? String != nil else { return false }
-                    return ["food", "drink"].contains(kind) && dueAt > now && dueAt - now <= 1800
+                    return kind == "medication" ? dueAt <= now && now - dueAt <= 1200 : ["food", "drink"].contains(kind) && dueAt > now && dueAt - now <= 1800
                 }
                 let ids = Set(valid.compactMap { $0["id"] as? String })
                 var retained = Set<String>()
-                for activity in Activity<FoodDrinkActivityAttributes>.activities where activity.attributes.childId == childId {
+                for activity in Activity<FoodDrinkActivityAttributes>.activities.sorted(by: { $0.id < $1.id }) where activity.attributes.childId == childId {
                     if !ids.contains(activity.attributes.reminderId) || !retained.insert(activity.attributes.reminderId).inserted {
                         await activity.end(nil, dismissalPolicy: .immediate)
                     }
@@ -81,11 +83,19 @@ public class WidgetBridgePlugin: CAPPlugin, CAPBridgedPlugin {
                 // Foreground sync also repairs an unavailable or delayed push.
                 if ActivityAuthorizationInfo().areActivitiesEnabled && UIApplication.shared.applicationState == .active {
                     for item in valid {
-                        guard let id = item["id"] as? String, let kind = item["kind"] as? String, let dueAt = item["dueAt"] as? Double,
-                              !Activity<FoodDrinkActivityAttributes>.activities.contains(where: { $0.attributes.reminderId == id }) else { continue }
-                        let attributes = FoodDrinkActivityAttributes(reminderId: id, childId: childId, kind: kind)
+                        guard let id = item["id"] as? String, let kind = item["kind"] as? String, let dueAt = item["dueAt"] as? Double else { continue }
+                        let profileName = String((item["profileName"] as? String ?? "").prefix(80))
+                        let medicineLabel = (item["medicineLabel"] as? String).map { String($0.prefix(120)) }
+                        var alreadyPresent = false
+                        for existing in Activity<FoodDrinkActivityAttributes>.activities where existing.attributes.reminderId == id {
+                            if existing.attributes.profileName == profileName && existing.attributes.medicineLabel == medicineLabel && existing.attributes.familyId == familyId { alreadyPresent = true }
+                            else { await existing.end(nil, dismissalPolicy: .immediate) }
+                        }
+                        if alreadyPresent { continue }
+                        let attributes = FoodDrinkActivityAttributes(reminderId: id, childId: childId, kind: kind, profileName: profileName, medicineLabel: medicineLabel, familyId: familyId)
                         let state = FoodDrinkActivityAttributes.ContentState(startedAt: dueAt - 1800, dueAt: dueAt)
-                        _ = try? Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: Date(timeIntervalSince1970: dueAt)), pushType: nil)
+                        let staleAt = kind == "medication" ? dueAt + 1200 : dueAt
+                        _ = try? Activity.request(attributes: attributes, content: ActivityContent(state: state, staleDate: Date(timeIntervalSince1970: staleAt), relevanceScore: kind == "medication" ? 100 : 50), pushType: nil)
                     }
                 }
             }

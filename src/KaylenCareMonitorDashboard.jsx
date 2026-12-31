@@ -1041,14 +1041,6 @@ export default function KaylenCareMonitorDashboard({
   const [loadedLogs, setLoadedLogs] = useState({ scope: "", entries: [], loadedAt: 0 });
   const sharedLog = loadedLogs.scope === logScope ? loadedLogs.entries : [];
   const logsReady = !useSaasApi || loadedLogs.scope === logScope;
-  useEffect(() => {
-    if (!useSaasApi || !logsReady || !childId) return;
-    const sync = () => { if (document.visibilityState !== 'hidden') syncFoodDrinkActivity(notificationSettings.pushEnabled ? sharedLog : [],childId); };
-    sync();
-    const timer=setInterval(sync,30000);
-    document.addEventListener('visibilitychange',sync);
-    return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
-  }, [useSaasApi,logsReady,childId,sharedLog,notificationSettings.pushEnabled]);
   const setSharedLog = (entries) => setLoadedLogs({ scope: logScope, entries, loadedAt: Date.now() / 1000 });
   const [widgetLoadedKey, setWidgetLoadedKey] = useState("");
   const [shareCopied, setShareCopied] = useState(false);
@@ -4818,6 +4810,21 @@ export default function KaylenCareMonitorDashboard({
     profileMedicationOptions,
     sharedLog,
   ]);
+
+  useEffect(() => {
+    if (!useSaasApi || !logsReady || !childId) return;
+    const sync = () => {
+      if (document.visibilityState === 'hidden') return;
+      const enabled=notificationSettings.pushEnabled;
+      const medicines=enabled && notificationSettings.types?.medication!==false
+        ? makeWidgetSnapshot({id:childId,name:childName,entries:sharedLog,medicines:profileMedicationOptions,scheduled:isMedicationScheduledForDate,target:0,fluid:0,entryDate:getEntryDateTime}).medicines : [];
+      syncFoodDrinkActivity(enabled?sharedLog:[],childId,{profileName:childName,medicines,familyId});
+    };
+    sync();
+    const timer=setInterval(sync,30000);
+    document.addEventListener('visibilitychange',sync);
+    return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
+  }, [useSaasApi,logsReady,familyId,childId,childName,sharedLog,childProfile.currentMedications,notificationSettings.pushEnabled,notificationSettings.types?.medication]);
 
   const smartInsights = useSmartInsights(familyId,childId,useSaasApi && childProfile.smartInsightsEnabled === true,loadedLogs.loadedAt);
   useEffect(() => {

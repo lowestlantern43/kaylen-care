@@ -376,7 +376,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ endpoint }),
     }),
-  saveLiveActivityToken: (endpoint, token) => request('/notifications/live-activity-token', {method:'POST',body:JSON.stringify({endpoint,token})}),
+  saveLiveActivityToken: (endpoint, token, version=1) => request('/notifications/live-activity-token', {method:'POST',body:JSON.stringify({endpoint,token,version})}),
   feedbackConfig: () => request("/feedback/config"),
   submitIssue: (payload) =>
     request("/feedback/issues", {

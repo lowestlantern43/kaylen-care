@@ -2,9 +2,18 @@
 
 Food and drink reminders can display their final 30 minutes as an ActivityKit
 countdown in the Dynamic Island and on the Lock Screen. The visible content is
-generic (food or drink); it does not copy names, care notes or diagnoses into the
-Live Activity. Normal notification previews still follow the existing reminder
-content and iPhone notification settings.
+labelled by profile: initials and a consistent colour in the compact Island,
+and the profile name in the expanded Island and Lock Screen. Scheduled medication
+reminders also show the saved medicine and dose, with a link to check the current
+diary status. Care notes and diagnoses are not copied into the activity.
+
+Medication activities use the existing scheduled-dose reminder checks, exclude
+as-needed medicines, and clear on app sync when the matching dose is given or
+skipped. They appear at the scheduled time, with a 20-minute delivery window.
+The new native client registers ActivityKit capability version 2. Older clients
+continue receiving ordinary medication notifications so their food/drink-only
+layout cannot mislabel a medicine as food. Medication activities have higher
+display relevance than food/drink timers.
 
 Automatic start while FamilyTrack is closed requires iOS 17.2 or later, Live
 Activities allowed in iPhone Settings, an ActivityKit push-to-start token,

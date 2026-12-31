@@ -18,11 +18,11 @@ export const notificationsRouter = Router();
 
 notificationsRouter.use(requireAuth);
 notificationsRouter.post('/live-activity-token', asyncHandler(async (req,res)=>{
-  const {endpoint,token}=req.body||{};
-  if (typeof endpoint!=='string'||!endpoint.startsWith('apns:')||!validLiveActivityToken(token)) throw badRequest('Invalid iPhone Live Activity registration.');
+  const {endpoint,token,version=1}=req.body||{};
+  if (typeof endpoint!=='string'||!endpoint.startsWith('apns:')||!validLiveActivityToken(token)||![1,2].includes(version)) throw badRequest('Invalid iPhone Live Activity registration.');
   await ensureNotificationSchema();
-  const {rows}=await query(`UPDATE push_subscriptions SET subscription=jsonb_set(subscription,'{liveActivityToken}',to_jsonb($3::text)),updated_at=now()
-    WHERE user_id=$1 AND endpoint=$2 AND enabled=true AND subscription->>'platform'='ios' RETURNING id`,[req.user.id,endpoint,token.toLowerCase()]);
+  const {rows}=await query(`UPDATE push_subscriptions SET subscription=subscription || jsonb_build_object('liveActivityToken',$3::text,'liveActivityVersion',$4::int),updated_at=now()
+    WHERE user_id=$1 AND endpoint=$2 AND enabled=true AND subscription->>'platform'='ios' RETURNING id`,[req.user.id,endpoint,token.toLowerCase(),version]);
   if(!rows[0]) throw badRequest('Enable notifications on this iPhone first.');
   res.json({data:{saved:true},error:null});
 }));

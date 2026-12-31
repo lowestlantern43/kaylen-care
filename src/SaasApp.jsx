@@ -3633,10 +3633,10 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
     const onVisible = () => { if (document.visibilityState === "visible") loadNotificationPreferences(); };
     document.addEventListener("visibilitychange", onVisible);
     const tapListener = hasNativePush() ? listenForPushTap() : null;
-    const activityListener = listenForLiveActivityToken(async token => {
+    const activityListener = listenForLiveActivityToken(async (token,version) => {
       const saved = savedNativePush();
       if (!ignore && saved?.userId === session.user.id && saved?.endpoint) {
-        await api.saveLiveActivityToken(saved.endpoint,token).catch(()=>{});
+        await api.saveLiveActivityToken(saved.endpoint,token,version).catch(()=>{});
       }
     }).catch(()=>null);
     return () => {
@@ -4534,7 +4534,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
       const url = new URL(raw);
       const [family, child] = (url.searchParams.get("child") || "").split(":");
       if (family !== selectedFamilyId || !children.some(item => item.id === child)) return;
-      const section = "Home";
+      const section = ({meds:'Medication',food:'Food Diary',drink:'Hydration'})[url.searchParams.get('section')] || 'Home';
       sessionStorage.setItem("familytrack-widget-open", JSON.stringify({ child, section }));
       setSelectedChildId(child);
       window.dispatchEvent(new Event("familytrack:widget-open"));
