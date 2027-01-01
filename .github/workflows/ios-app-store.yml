@@ -26,7 +26,7 @@ jobs:
           APP_STORE_CONNECT_ISSUER_ID: ${{ secrets.APP_STORE_CONNECT_ISSUER_ID }}
           APP_STORE_CONNECT_PRIVATE_KEY: ${{ secrets.APP_STORE_CONNECT_PRIVATE_KEY }}
           APP_BUNDLE_ID: care.familytrack.app
-          APP_VERSION: '1.4'
-          APP_BUILD_NUMBER: '71'
+          APP_VERSION: '1.5'
+          APP_BUILD_NUMBER: '73'
           APP_STORE_RELEASE_MODE: prepare
         run: node .github/scripts/app-store-release.mjs

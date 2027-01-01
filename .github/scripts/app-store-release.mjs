@@ -35,7 +35,7 @@ export async function inspectRelease(api,{bundleId='care.familytrack.app',versio
   if(build.attributes.processingState!=='VALID'||build.attributes.expired)throw Error('The chosen build is not ready for an App Store submission.');
   const target=versions.data.find(item=>item.attributes.versionString===version);
   const previous=versions.data.find(item=>['READY_FOR_SALE','READY_FOR_DISTRIBUTION'].includes(item.attributes.appStoreState)&&item.attributes.versionString!==version);
-  const info={appId:app.id,bundleId,version,buildNumber,buildId:build.id,state:target?.attributes.appStoreState||'NO_DRAFT_VERSION',releaseType:target?.attributes.releaseType||null,previousVersion:previous?.attributes.versionString||null};
+  const info={versionStates:versions.data.map(item=>({version:item.attributes.versionString,state:item.attributes.appStoreState})),appId:app.id,bundleId,version,buildNumber,buildId:build.id,state:target?.attributes.appStoreState||'NO_DRAFT_VERSION',releaseType:target?.attributes.releaseType||null,previousVersion:previous?.attributes.versionString||null};
   if(target){
     info.versionId=target.id;
     const localizations=await api(`/v1/appStoreVersions/${target.id}/appStoreVersionLocalizations?limit=50`);
@@ -45,7 +45,7 @@ export async function inspectRelease(api,{bundleId='care.familytrack.app',versio
   }
   return {info,app,build,target,previous};
 }
-export const releaseNotes='This update adds optional food and drink reminders with adjustable intervals, countdowns on your Food and Drink tiles, and Live Activity countdowns on supported iPhones.\n\nCreate visual routine cards with a clear Now / Next view, and share optional feedback to help improve FamilyTrack.\n\nIncludes fixes for reminder settings and reliability improvements.';
+export const releaseNotes='Food, drink and scheduled medication reminders now show profile initials and colours in the Dynamic Island, with the full profile name when expanded.\n\nSnooze a reminder for 15 minutes or cancel its alert from the expanded Island or Lock Screen, then confirm in FamilyTrack. Medication schedules and care records stay unchanged.\n\nIncludes reminder reliability improvements.';
 const editableStates=new Set(['PREPARE_FOR_SUBMISSION','DEVELOPER_REJECTED','REJECTED','METADATA_REJECTED']);
 const reviewFields=['contactFirstName','contactLastName','contactPhone','contactEmail','demoAccountName','demoAccountPassword','demoAccountRequired','notes'];
 const listingFields=['description','keywords','marketingUrl','supportUrl','promotionalText'];
@@ -101,6 +101,10 @@ export async function main(env=process.env) {
   const mode=env.APP_STORE_RELEASE_MODE||'inspect';
   if(!['inspect','prepare'].includes(mode))throw Error('Unsupported App Store release action.');
   const operation=mode==='prepare'?prepareRelease:inspectRelease;
+  if(mode==='prepare'){
+    const {info}=await inspectRelease(appleClient(appleApiToken(env)),{bundleId:env.APP_BUNDLE_ID||'care.familytrack.app',version:env.APP_VERSION||'1.4',buildNumber:env.APP_BUILD_NUMBER||'71'});
+    console.log(JSON.stringify({readiness:info},null,2));
+  }
   const {info}=await operation(appleClient(appleApiToken(env)),{bundleId:env.APP_BUNDLE_ID||'care.familytrack.app',version:env.APP_VERSION||'1.4',buildNumber:env.APP_BUILD_NUMBER||'71'});
   console.log(JSON.stringify(info,null,2));
   if(env.GITHUB_STEP_SUMMARY)appendFileSync(env.GITHUB_STEP_SUMMARY,`## FamilyTrack App Store readiness\n\n\`\`\`json\n${JSON.stringify(info,null,2)}\n\`\`\`\n`);
