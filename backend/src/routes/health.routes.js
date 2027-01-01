@@ -10,7 +10,7 @@ healthRouter.get("/", (req, res) => {
     data: {
       ok: true,
       service: "familytrack-backend",
-      release: "profile-medication-island-v2",
+      release: "snooze-reminders-v1",
       familyExperienceReady: familyExperienceSchemaReady(),
       checkedAt: new Date().toISOString(),
     },
@@ -25,3 +25,4 @@ healthRouter.get(
     res.json({ data: { ok: true, database: "connected" }, error: null });
   }),
 );
+
