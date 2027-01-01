@@ -1,3 +1,4 @@
+import {reminderDelivery} from './reminderControls.js';
 import {validLiveActivityToken} from './liveActivityPayload.js';
 import webPush from "web-push";
 import { hasResolvedDose } from "./medicationReminderMatching.js";
@@ -488,12 +489,13 @@ async function familyReminderUsers(familyId, type) {
         u.id,
         u.email,
         u.full_name,
-        COALESCE(up.value, '{}'::jsonb) AS settings
+        COALESCE(up.value, '{}'::jsonb) AS settings, COALESCE(rc.value, '{}'::jsonb) AS reminder_controls
       FROM family_members fm
       JOIN users u ON u.id = fm.user_id
       LEFT JOIN user_preferences up
         ON up.user_id = u.id
        AND up.key = 'notification-settings'
+      LEFT JOIN user_preferences rc ON rc.user_id=u.id AND rc.key='reminder-controls'
       WHERE fm.family_id = $1
         AND fm.deleted_at IS NULL
         AND u.deleted_at IS NULL
@@ -627,12 +629,18 @@ export async function runDueReminderScan(now = new Date()) {
       const userCurrentMinutes = minutesFromTime(userCurrent.time);
       const userCurrentDate = new Date(`${userCurrent.date}T12:00:00`);
 
+      for (const dayOffset of [0,-1]) {
+      const doseDate=new Date(userCurrentDate); doseDate.setDate(doseDate.getDate()+dayOffset);
+      const doseDay=dayOffset===0?userCurrent.date:new Date(Date.parse(userCurrent.date+'T12:00:00Z')-86400000).toISOString().slice(0,10);
       for (const medicine of medicines) {
-        if (!isMedicineScheduledForDate(medicine, userCurrentDate)) continue;
+        if (!isMedicineScheduledForDate(medicine, doseDate)) continue;
         for (const time of medicine.times) {
           const dueMinutes = minutesFromTime(time);
-          const minutesSinceDue = userCurrentMinutes - dueMinutes;
-          if (minutesSinceDue < 0 || minutesSinceDue > 20) continue;
+          const minutesSinceDue = userCurrentMinutes - dueMinutes - dayOffset*1440;
+          const originalAt=Math.floor(now.getTime()/60000)*60000-minutesSinceDue*60000;
+          const activityId=`med:${row.child_id}:${doseDay}:${time}:${String(medicine.name||'').slice(0,80)}`;
+          const delivery=reminderDelivery(user.reminder_controls,activityId,row.family_id,row.child_id,originalAt,now.getTime());
+          if (!delivery.ready) continue;
 
           // Read immediately before sending, scoped to this child and user's local day.
           // Logs from any carer count; deleted logs do not.
@@ -641,7 +649,7 @@ export async function runDueReminderScan(now = new Date()) {
             WHERE family_id = $1 AND child_id = $2
               AND category = 'medication' AND deleted_at IS NULL
               AND log_date::text = $3
-          `, [row.family_id, row.child_id, userCurrent.date]);
+          `, [row.family_id, row.child_id, doseDay]);
           if (hasResolvedDose(medicine, time, doseLogs.rows)) continue;
 
           notificationDebug("Medication reminder due", {
@@ -660,10 +668,10 @@ export async function runDueReminderScan(now = new Date()) {
             familyId: row.family_id,
             childId: row.child_id,
             type: "medication",
-            reminderKey: `medication:${row.child_id}:${userCurrent.date}:${medicine.name}:${time}`,
+            reminderKey: `medication:${row.child_id}:${doseDay}:${medicine.name}:${time}${delivery.suffix}`,
             title: "Medication reminder",
             body: `${row.first_name}: ${medicine.name}${medicine.dose ? ` (${medicine.dose})` : ""} is due.`,
-            ...(medicine.hasExplicitTimes ? {routineActivity:{id:`med:${row.child_id}:${userCurrent.date}:${time}:${String(medicine.name||'').slice(0,80)}`,childId:row.child_id,familyId:row.family_id,kind:'medication',profileName:row.first_name||'Care profile',medicineLabel:[medicine.name,medicine.dose].filter(Boolean).join(' · '),dueAt:Math.floor(now.getTime()/60000)*60-minutesSinceDue*60}} : {}),
+            ...(medicine.hasExplicitTimes ? {routineActivity:{id:activityId,childId:row.child_id,familyId:row.family_id,kind:'medication',profileName:row.first_name||'Care profile',medicineLabel:[medicine.name,medicine.dose].filter(Boolean).join(' · '),dueAt:delivery.at/1000}} : {}),
             url: "/",
           });
           if (result.skippedDuplicate) results.duplicates += 1;
@@ -673,6 +681,7 @@ export async function runDueReminderScan(now = new Date()) {
     }
   }
 
+  }
   const { rows: appointmentRows } = await query(
     `
       SELECT
@@ -735,17 +744,21 @@ export async function runDueReminderScan(now = new Date()) {
     const due = typeof reminder?.dueAt === 'string' ? Date.parse(reminder.dueAt) : NaN;
     const notifyAt = due - 30 * 60000;
     // Retry briefly if delivery failed, but never send an already-due reminder.
-    if (!Number.isFinite(due) || now.getTime() < notifyAt || now.getTime() >= due) continue;
+    if (!Number.isFinite(due)) continue;
     const users = await familyReminderUsers(row.family_id, 'foodDrink');
     for (const user of users.filter(user => user.id === row.created_by_user_id)) {
+      const activityId=`${row.id}:${new Date(due).toISOString()}`;
+      const delivery=reminderDelivery(user.reminder_controls,activityId,row.family_id,row.child_id,notifyAt,now.getTime());
+      const controlled=Boolean(delivery.suffix);
+      if (!delivery.ready && controlled || !controlled && (now.getTime()<notifyAt || now.getTime()>=due) || !delivery.at) continue;
       const kind = row.data.type === 'drink' ? 'drink' : 'food';
       const time = new Intl.DateTimeFormat('en-GB', { timeZone: userReminderTimeZone(user), hour: '2-digit', minute: '2-digit' }).format(new Date(due));
       const result = await sendReminderOnce({
         user, familyId: row.family_id, childId: row.child_id, type: 'foodDrink',
-        reminderKey: `foodDrink:${row.id}:${reminder.dueAt}`,
+        reminderKey: `foodDrink:${row.id}:${reminder.dueAt}${delivery.suffix}`,
         title: kind === 'drink' ? 'Drink reminder' : 'Food reminder',
         body: `${row.first_name || 'Your child'}: the next ${kind} time you set is ${time}.`,
-        routineActivity:{id:`${row.id}:${new Date(due).toISOString()}`,childId:row.child_id,familyId:row.family_id,kind,profileName:row.first_name||'Care profile',dueAt:due/1000},
+        ...(due>now.getTime() && due-now.getTime()<=1800000 ? {routineActivity:{id:activityId,childId:row.child_id,familyId:row.family_id,kind,profileName:row.first_name||'Care profile',dueAt:due/1000}} : {}),
       });
       if (result.skippedDuplicate) results.duplicates += 1;
       else results.foodDrink += result.sent || 0;
@@ -949,3 +962,4 @@ export async function runDueReminderScan(now = new Date()) {
 
   return results;
 }
+

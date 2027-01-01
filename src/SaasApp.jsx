@@ -4535,7 +4535,7 @@ function WorkspaceGate({ session, onLogout, publicPricing = DEFAULT_PUBLIC_PRICI
       const [family, child] = (url.searchParams.get("child") || "").split(":");
       if (family !== selectedFamilyId || !children.some(item => item.id === child)) return;
       const section = ({meds:'Medication',food:'Food Diary',drink:'Hydration'})[url.searchParams.get('section')] || 'Home';
-      sessionStorage.setItem("familytrack-widget-open", JSON.stringify({ child, section }));
+      sessionStorage.setItem("familytrack-widget-open", JSON.stringify({ child, section, reminderId:url.searchParams.get('reminder'), reminderAction:url.searchParams.get('action') }));
       setSelectedChildId(child);
       window.dispatchEvent(new Event("familytrack:widget-open"));
     };
@@ -15435,3 +15435,4 @@ function CompleteStripeSetupScreen({
     </div>
   );
 }
+

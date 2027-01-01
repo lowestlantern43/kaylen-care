@@ -1,4 +1,5 @@
 import {Capacitor, registerPlugin} from '@capacitor/core';
+import {reminderControl} from '../backend/src/services/reminderControls.js';
 const bridge = registerPlugin('WidgetBridge');
 const isIOS = () => Capacitor.getPlatform() === 'ios';
 
@@ -19,7 +20,7 @@ export async function listenForLiveActivityToken(onToken) {
 export async function endNativeLiveActivities() {
   if (isIOS()) await bridge.endLiveActivities().catch(()=>{});
 }
-export function foodDrinkActivityReminders(entries, childId, now=Date.now(), profileName='') {
+export function foodDrinkActivityReminders(entries, childId, now=Date.now(), profileName='', controls={}, familyId='') {
   const latest = new Map();
   const sorted = entries.filter(entry=>entry.childId===childId && entry.rawCategory==='food' && !entry.rawData?.feeding)
     .sort((a,b)=>`${b.rawLogDate}T${b.time||''}|${b.createdAt||''}|${b.id}`.localeCompare(`${a.rawLogDate}T${a.time||''}|${a.createdAt||''}|${a.id}`));
@@ -31,19 +32,26 @@ export function foodDrinkActivityReminders(entries, childId, now=Date.now(), pro
     const dueAt=Date.parse(entry.rawData?.routine_reminder?.dueAt);
     if (!Number.isFinite(dueAt)||dueAt<=now||dueAt-now>1800000) return [];
     const logId=String(entry.id).replace(/^care-/,'');
-    return [{id:`${logId}:${new Date(dueAt).toISOString()}`,kind,dueAt:dueAt/1000,profileName:String(profileName).trim().slice(0,80)}];
+    const id=`${logId}:${new Date(dueAt).toISOString()}`;
+    const control=reminderControl(controls,id,familyId,childId,now);
+    if(control?.action==='cancel'||control?.until>now)return [];
+    return [{id,kind,dueAt:dueAt/1000,profileName:String(profileName).trim().slice(0,80)}];
   });
 }
-export function medicationActivityReminders(medicines,childId,profileName,now=Date.now()) {
-  return medicines.filter(medicine=>typeof medicine.name==='string' && medicine.name.trim() && !medicine.window && Number.isFinite(medicine.timestamp) && medicine.timestamp*1000<=now && now-medicine.timestamp*1000<=1200000).slice(0,6).map(medicine=>{
+export function medicationActivityReminders(medicines,childId,profileName,now=Date.now(),controls={},familyId='') {
+  return medicines.filter(medicine=>typeof medicine.name==='string' && medicine.name.trim() && !medicine.window && Number.isFinite(medicine.timestamp) && medicine.timestamp*1000<=now).flatMap(medicine=>{
     const date=new Date(medicine.timestamp*1000);
     const day=`${date.getFullYear()}-${String(date.getMonth()+1).padStart(2,'0')}-${String(date.getDate()).padStart(2,'0')}`;
     const time=`${String(date.getHours()).padStart(2,'0')}:${String(date.getMinutes()).padStart(2,'0')}`;
-    return {id:`med:${childId}:${day}:${time}:${String(medicine.name).slice(0,80)}`,kind:'medication',dueAt:medicine.timestamp,profileName:String(profileName).trim().slice(0,80),medicineLabel:[medicine.name,medicine.dose].filter(Boolean).join(' · ').slice(0,120)};
-  });
+    const id=`med:${childId}:${day}:${time}:${String(medicine.name).slice(0,80)}`;
+    const control=reminderControl(controls,id,familyId,childId,now);
+    const dueAt=control?.until?control.until/1000:medicine.timestamp;
+    if(control?.action==='cancel'||dueAt*1000>now||now-dueAt*1000>1200000)return [];
+    return [{id,kind:'medication',dueAt,profileName:String(profileName).trim().slice(0,80),medicineLabel:[medicine.name,medicine.dose].filter(Boolean).join(' · ').slice(0,120)}];
+  }).slice(0,6);
 }
-export async function syncFoodDrinkActivity(entries,childId,{profileName='',medicines=[],familyId=''}={}) {
+export async function syncFoodDrinkActivity(entries,childId,{profileName='',medicines=[],familyId='',controls={}}={}) {
   if (!isIOS()) return;
   const now=Date.now();
-  await bridge.syncFoodDrinkActivity({childId,familyId,reminders:[...medicationActivityReminders(medicines,childId,profileName,now),...foodDrinkActivityReminders(entries,childId,now,profileName)]}).catch(()=>{});
+  await bridge.syncFoodDrinkActivity({childId,familyId,reminders:[...medicationActivityReminders(medicines,childId,profileName,now,controls,familyId),...foodDrinkActivityReminders(entries,childId,now,profileName,controls,familyId)]}).catch(()=>{});
 }

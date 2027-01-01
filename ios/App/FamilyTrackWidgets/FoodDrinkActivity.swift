@@ -34,12 +34,23 @@ struct FoodDrinkLiveActivity: Widget {
         let index = attributes.childId.utf8.reduce(0) { ($0 * 31 + Int($1)) % palette.count }
         return palette[index]
     }
-    private func destination(_ attributes: FoodDrinkActivityAttributes) -> URL? {
+    private func destination(_ attributes: FoodDrinkActivityAttributes, action: String? = nil) -> URL? {
         guard let family = attributes.familyId, !family.isEmpty else { return nil }
         var url = URLComponents()
         url.scheme = "familytrack"; url.host = "widget"
         url.queryItems = [URLQueryItem(name: "child", value: "\(family):\(attributes.childId)"), URLQueryItem(name: "section", value: attributes.kind == "medication" ? "meds" : attributes.kind)]
+        if let action = action {
+            url.queryItems?.append(contentsOf: [URLQueryItem(name: "reminder", value: attributes.reminderId), URLQueryItem(name: "action", value: action)])
+        }
         return url.url
+    }
+    @ViewBuilder private func actions(_ attributes: FoodDrinkActivityAttributes) -> some View {
+        if let snooze = destination(attributes, action: "snooze"), let cancel = destination(attributes, action: "cancel") {
+            HStack(spacing: 20) {
+                Link("Snooze 15 min", destination: snooze)
+                Link("Cancel reminder", destination: cancel)
+            }.font(.caption.bold()).padding(.top, 6)
+        }
     }
     private func timer(_ context: ActivityViewContext<FoodDrinkActivityAttributes>) -> some View {
         Group {
@@ -53,6 +64,7 @@ struct FoodDrinkLiveActivity: Widget {
     }
     var body: some WidgetConfiguration {
         ActivityConfiguration(for: FoodDrinkActivityAttributes.self) { context in
+            VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 16) {
                 Image(systemName: icon(context.attributes.kind)).font(.title2)
                 VStack(alignment: .leading, spacing: 4) {
@@ -62,6 +74,8 @@ struct FoodDrinkLiveActivity: Widget {
                 }
                 Spacer()
                 timer(context).font(.title2.bold()).multilineTextAlignment(.trailing).frame(width: 100)
+            }
+            actions(context.attributes)
             }
             .padding(18)
             .activityBackgroundTint(Color(red: 0.93, green: 0.96, blue: 1))
@@ -85,6 +99,7 @@ struct FoodDrinkLiveActivity: Widget {
                             HStack { Text("Scheduled"); Text(Date(timeIntervalSince1970: context.state.dueAt), style: .time) }.font(.caption)
                         }
                         Text(context.attributes.kind == "medication" ? "Open FamilyTrack to check the current dose status" : "FamilyTrack reminder").font(.caption)
+                        actions(context.attributes)
                     }
                 }
             } compactLeading: {

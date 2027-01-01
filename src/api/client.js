@@ -206,6 +206,7 @@ export const api = {
       method: "POST",
       body: JSON.stringify({ currentPassword, newPassword }),
     }),
+  controlReminder: payload => request('/notifications/reminder-control', {method:'POST',body:JSON.stringify(payload)}),
   getPreference: (key) => request(`/account/preferences/${encodeURIComponent(key)}`),
   visualRoutine: (familyId, childId) => request(`/families/${familyId}/children/${childId}/routine`),
   saveVisualRoutine: (familyId, childId, payload) => request(`/families/${familyId}/children/${childId}/routine`, {method:'PATCH', body:JSON.stringify(payload)}),
@@ -549,3 +550,4 @@ export const api = {
       body: JSON.stringify(payload),
     }),
 };
+

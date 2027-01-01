@@ -5,9 +5,9 @@ const windows = { morning: [6, 12], afternoon: [12, 18], evening: [18, 24] };
 
 // Match a recorded administration to only one unambiguous scheduled dose.
 // Never use free-text substring matches or let one log complete several doses.
-export function pendingWidgetDoses({ medicines, entries, scheduled, entryDate, now }) {
+export function pendingWidgetDoses({ medicines, entries, scheduled, entryDate, now, includePreviousDay = false }) {
   const doses = [];
-  for (let day = 0; day < 2; day++) {
+  for (let day = includePreviousDay ? -1 : 0; day < 2; day++) {
     const date = new Date(now);
     date.setDate(date.getDate() + day);
     for (const med of medicines.filter(m => m.active !== false && !m.scheduleDays?.includes('prn') && scheduled(m, date))) {

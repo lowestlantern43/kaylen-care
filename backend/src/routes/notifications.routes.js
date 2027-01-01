@@ -27,6 +27,24 @@ notificationsRouter.post('/live-activity-token', asyncHandler(async (req,res)=>{
   res.json({data:{saved:true},error:null});
 }));
 
+notificationsRouter.post('/reminder-control', asyncHandler(async (req,res)=>{
+  const {familyId,childId,reminderId,action}=req.body||{};
+  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+  if (!uuid.test(familyId||'') || !uuid.test(childId||'') || typeof reminderId!=='string' || !reminderId || reminderId.length>160 || !['snooze','cancel'].includes(action)) throw badRequest('Invalid reminder action.');
+  const access=await query(`SELECT c.id FROM children c JOIN family_members fm ON fm.family_id=c.family_id
+    WHERE c.id=$1 AND c.family_id=$2 AND fm.user_id=$3 AND fm.deleted_at IS NULL AND c.deleted_at IS NULL`,[childId,familyId,req.user.id]);
+  if(!access.rows[0]) throw badRequest('This care profile is no longer available.');
+  await ensureUserPreferencesSchema();
+  const now=Date.now();
+  const control={familyId,childId,action,until:action==='snooze'?now+15*60000:null,expiresAt:now+48*3600000};
+  const {rows}=await query(`INSERT INTO user_preferences(user_id,key,value,updated_at)
+    VALUES($1,'reminder-controls',jsonb_build_object($2::text,$3::jsonb),now())
+    ON CONFLICT(user_id,key) DO UPDATE SET value=COALESCE((SELECT jsonb_object_agg(e.key,e.value)
+      FROM jsonb_each(user_preferences.value) e WHERE (e.value->>'expiresAt')::numeric > $4), '{}'::jsonb)
+      || EXCLUDED.value,updated_at=now() RETURNING value`,[req.user.id,reminderId,JSON.stringify(control),now]);
+  res.json({data:rows[0].value,error:null});
+}));
+
 const DEFAULT_NOTIFICATION_SETTINGS = {
   pushEnabled: false,
   emailEnabled: false,
@@ -275,3 +293,4 @@ notificationsRouter.post(
     res.json({ data: result, error: null });
   }),
 );
+

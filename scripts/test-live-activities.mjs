@@ -25,6 +25,17 @@ const medNow=new Date(2026,11,31,12,5);
 const medicines=[{name:'Example medicine',dose:'5 ml',times:['12:00'],scheduleDays:['every_day']},{name:'As needed',times:['12:00'],scheduleDays:['prn']}];
 const pending=entries=>pendingWidgetDoses({medicines,entries,scheduled:()=>true,entryDate:entry=>entry.date,now:medNow});
 const due=activity.medicationActivityReminders(pending([]),'child','Alex-Junior',medNow.getTime());
+const medId=due[0].id;
+const cancel={familyId:'family',childId:'child',action:'cancel',expiresAt:medNow.getTime()+86400000};
+assert.equal(activity.medicationActivityReminders(pending([]),'child','Alex-Junior',medNow.getTime(),{[medId]:cancel},'family').length,0);
+const snooze={...cancel,action:'snooze',until:medNow.getTime()+900000};
+assert.equal(activity.medicationActivityReminders(pending([]),'child','Alex-Junior',medNow.getTime(),{[medId]:snooze},'family').length,0);
+assert.equal(activity.medicationActivityReminders(pending([]),'child','Alex-Junior',snooze.until,{[medId]:snooze},'family')[0].dueAt,snooze.until/1000);
+assert.equal(activity.medicationActivityReminders(pending([]),'child','Alex-Junior',medNow.getTime(),{[medId]:cancel},'another-family').length,1);
+const foodId=activity.foodDrinkActivityReminders([food],'child',now)[0].id;
+const foodCancel={...cancel,expiresAt:now+86400000};
+assert.equal(activity.foodDrinkActivityReminders([food],'child',now,'Alex',{[foodId]:foodCancel},'family').length,0);
+assert.equal(activity.foodDrinkActivityReminders([food],'child',now,'Alex',{[foodId]:{...foodCancel,action:'snooze',until:now+900000}},'family').length,0);
 assert.equal(due.length,1);assert.equal(due[0].kind,'medication');assert.equal(due[0].profileName,'Alex-Junior');
 assert.equal(due[0].medicineLabel,'Example medicine · 5 ml');
 for(const status of ['given','skipped']){

@@ -1,4 +1,6 @@
 import {foodDrinkSuggestions} from "./foodDrinkSuggestions";
+import {pendingWidgetDoses} from './widgetMedication';
+import ReminderManager from './components/ReminderManager';
 import FoodDrinkTimers from './components/FoodDrinkTimers';
 import VisualRoutineBoard from './components/VisualRoutineBoard';
 import {syncFoodDrinkActivity} from './nativeLiveActivities';
@@ -4811,20 +4813,29 @@ export default function KaylenCareMonitorDashboard({
     sharedLog,
   ]);
 
+  const [reminderManager,setReminderManager]=useState(null);
+  const [reminderRevision,setReminderRevision]=useState(0);
+  const [reminderControls,setReminderControls]=useState({});
+  useEffect(()=>setReminderManager(null),[childId,familyId]);
+  const pendingReminderMedicines=()=>pendingWidgetDoses({entries:sharedLog,medicines:profileMedicationOptions,scheduled:isMedicationScheduledForDate,entryDate:getEntryDateTime,now:new Date(),includePreviousDay:true});
   useEffect(() => {
     if (!useSaasApi || !logsReady || !childId) return;
-    const sync = () => {
+    let active=true;
+    const sync = async () => {
       if (document.visibilityState === 'hidden') return;
       const enabled=notificationSettings.pushEnabled;
       const medicines=enabled && notificationSettings.types?.medication!==false
-        ? makeWidgetSnapshot({id:childId,name:childName,entries:sharedLog,medicines:profileMedicationOptions,scheduled:isMedicationScheduledForDate,target:0,fluid:0,entryDate:getEntryDateTime}).medicines : [];
-      syncFoodDrinkActivity(enabled?sharedLog:[],childId,{profileName:childName,medicines,familyId});
+        ? pendingReminderMedicines() : [];
+      try {
+        const controls=await api.getPreference('reminder-controls');
+        if(active) {setReminderControls(controls);await syncFoodDrinkActivity(enabled?sharedLog:[],childId,{profileName:childName,medicines,familyId,controls});}
+      } catch { /* Keep the current activity until account state can be checked. */ }
     };
     sync();
     const timer=setInterval(sync,30000);
     document.addEventListener('visibilitychange',sync);
-    return()=>{clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
-  }, [useSaasApi,logsReady,familyId,childId,childName,sharedLog,childProfile.currentMedications,notificationSettings.pushEnabled,notificationSettings.types?.medication]);
+    return()=>{active=false;clearInterval(timer);document.removeEventListener('visibilitychange',sync);};
+  }, [useSaasApi,logsReady,familyId,childId,childName,sharedLog,childProfile.currentMedications,notificationSettings.pushEnabled,notificationSettings.types?.medication,reminderRevision]);
 
   const smartInsights = useSmartInsights(familyId,childId,useSaasApi && childProfile.smartInsightsEnabled === true,loadedLogs.loadedAt);
   useEffect(() => {
@@ -4846,6 +4857,9 @@ export default function KaylenCareMonitorDashboard({
       try {
         const pending = JSON.parse(sessionStorage.getItem("familytrack-widget-open") || "null");
         if (pending?.child !== childId) return;
+        if (pending.reminderId && pending.reminderId.length<=160 && ['snooze','cancel'].includes(pending.reminderAction)) {
+          setReminderManager({id:pending.reminderId,label:pending.section==='Medication'?'Medication reminder':pending.section==='Hydration'?'Drink reminder':'Food reminder'});
+        }
         if (pending.section === "Home") {
           sessionStorage.removeItem("familytrack-widget-open");
           closeSection();
@@ -16166,6 +16180,7 @@ export default function KaylenCareMonitorDashboard({
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-white to-slate-100 pb-[calc(6.75rem+env(safe-area-inset-bottom))] text-slate-900 md:pb-0">
+      {reminderManager && <ReminderManager key={familyId+':'+childId} familyId={familyId} childId={childId} profileName={childName} entries={sharedLog} medicines={pendingReminderMedicines()} initial={reminderManager.id?reminderManager:null} onClose={()=>setReminderManager(null)} onSaved={()=>{setReminderRevision(v=>v+1);showToast?.({message:'Reminder updated',type:'success'});}}/>}
       {entryToEdit ? <CareEntryEditor key={entryToEdit.id} entry={entryToEdit} profiles={children} onClose={()=>setEntryToEdit(null)} onSave={correctEntry}/> : null}
       {deletedEntryUndo ? <div role="status" className="fixed bottom-24 left-3 right-3 z-[101] flex items-center justify-between gap-2 rounded-xl bg-slate-900 p-4 text-white shadow-lg">Entry deleted.<button type="button" disabled={correctionBusy} className="font-bold underline" onClick={async()=>{setCorrectionBusy(true);try{await api.correctCareLog(deletedEntryUndo.familyId,deletedEntryUndo.id,{action:"restore",expectedUpdatedAt:deletedEntryUndo.updatedAt});setDeletedEntryUndo(null);await refreshCorrectedEntries();}catch(e){showToast?.({message:e.message,type:"error"});}finally{setCorrectionBusy(false);}}}>Undo</button><button type="button" onClick={()=>setDeletedEntryUndo(null)}>Dismiss</button></div> : null}
 
@@ -16471,7 +16486,7 @@ export default function KaylenCareMonitorDashboard({
                     <p className={`mt-1 truncate text-xs font-bold text-slate-500 ${card.key==='sleep' && smartInsights.some(i=>i.kind==='sleep') ? 'pr-7' : ''}`}>
                       {card.meta}
                     </p>
-                    {IS_NATIVE_APP && useSaasApi && ['food','drink'].includes(card.key) && <FoodDrinkTimers entries={sharedLog} childId={childId} kind={card.key}/>}
+                    {IS_NATIVE_APP && useSaasApi && ['food','drink'].includes(card.key) && <FoodDrinkTimers entries={sharedLog} childId={childId} kind={card.key} familyId={familyId} controls={reminderControls}/>}
                   </div>
                 </div>
               </button>
@@ -16479,6 +16494,7 @@ export default function KaylenCareMonitorDashboard({
               </div>)}))
           ]}/>
 
+          {IS_NATIVE_APP && useSaasApi && <button type="button" onClick={()=>setReminderManager({})} className="mt-3 rounded-xl border border-indigo-200 bg-white px-4 py-3 text-sm font-bold text-indigo-700">Snooze or cancel reminders</button>}
           {todayDashboard.alerts.length ? (
             <div className="mt-3 flex flex-wrap gap-2">
               {todayDashboard.alerts.slice(0, 3).map((alert) => (
@@ -16967,3 +16983,4 @@ export default function KaylenCareMonitorDashboard({
     </div>
   );
 }
+
